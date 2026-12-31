@@ -4,12 +4,12 @@ package types
 type ProtocolType string
 
 const (
-	ProtocolJT808   ProtocolType = "jt808"
-	ProtocolJT809   ProtocolType = "jt809"
-	ProtocolJT1078  ProtocolType = "jt1078"
-	ProtocolJT905   ProtocolType = "jt905"
-	ProtocolJT1045  ProtocolType = "jt1045"
-	ProtocolJT1253  ProtocolType = "jt1253"
+	ProtocolJT808    ProtocolType = "jt808"
+	ProtocolJT809    ProtocolType = "jt809"
+	ProtocolJT1078   ProtocolType = "jt1078"
+	ProtocolJT905    ProtocolType = "jt905"
+	ProtocolJT1045   ProtocolType = "jt1045"
+	ProtocolJT1253   ProtocolType = "jt1253"
 	ProtocolGBT32960 ProtocolType = "gbt32960"
 )
 

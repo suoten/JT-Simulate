@@ -8,6 +8,8 @@ import (
 	"io/fs"
 	"log/slog"
 	"net"
+	"net/http"
+	_ "net/http/pprof" // T2：pprof（maybeStartPprof 控制，仅本机回环）
 	"os"
 	"path/filepath"
 
@@ -16,6 +18,7 @@ import (
 	"github.com/suoten/jt-simulate/internal/config"
 	"github.com/suoten/jt-simulate/internal/engine"
 	"github.com/suoten/jt-simulate/internal/logger"
+	"github.com/suoten/jt-simulate/internal/storage"
 	"github.com/suoten/jt-simulate/internal/workshop"
 )
 
@@ -140,6 +143,10 @@ func runDesktop(cmd *cobra.Command, args []string) {
 	setupLogger(&cfg.Log)
 
 	eng := engine.NewWithStorage(cfg.Storage.Path) // ARCH-02：config.yaml storage.path 生效
+	// T4：老版本 data/devices.json 自动迁移到配置路径（幂等，不删除旧文件）
+	if _, err := storage.MigrateLegacyDevices(cfg.Storage.Path); err != nil {
+		logger.Error("旧版设备数据迁移失败", "error", err)
+	}
 	if err := eng.LoadDevices(); err != nil {
 		logger.Error("加载持久化设备失败", "error", err)
 	}
@@ -183,6 +190,25 @@ func runDesktop(cmd *cobra.Command, args []string) {
 	eng.StopAll()
 }
 
+// maybeStartPprof T2：JT_SIMULATE_PPROF=1 时在 127.0.0.1:6060 启动 pprof。
+// 默认关闭；仅绑定本机回环，不对局域网暴露（避免运行时信息泄露）。
+func maybeStartPprof() {
+	if os.Getenv("JT_SIMULATE_PPROF") != "1" {
+		return
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:6060")
+	if err != nil {
+		logger.Warn("pprof 监听失败（可能端口被占用）", "addr", "127.0.0.1:6060", "error", err)
+		return
+	}
+	logger.Info("pprof 已开启（仅本机）", "addr", "http://127.0.0.1:6060/debug/pprof/")
+	go func() {
+		if err := http.Serve(ln, nil); err != nil {
+			logger.Warn("pprof 服务退出", "error", err)
+		}
+	}()
+}
+
 // runServer 运行 Web 服务
 func runServer(cmd *cobra.Command, args []string) {
 	cfg, err := config.Load(configPath)
@@ -198,10 +224,16 @@ func runServer(cmd *cobra.Command, args []string) {
 	logger.Info("服务模式", "host", cfg.Server.Host, "port", cfg.Server.Port)
 
 	eng := engine.NewWithStorage(cfg.Storage.Path) // ARCH-02：config.yaml storage.path 生效
+	// T4：老版本 data/devices.json 自动迁移到配置路径（幂等，不删除旧文件）
+	if _, err := storage.MigrateLegacyDevices(cfg.Storage.Path); err != nil {
+		logger.Error("旧版设备数据迁移失败", "error", err)
+	}
 	if err := eng.LoadDevices(); err != nil {
 		logger.Error("加载持久化设备失败", "error", err)
 	}
 	ws := workshop.New()
+
+	maybeStartPprof() // T2：JT_SIMULATE_PPROF=1 时在本机 127.0.0.1:6060 开启 pprof
 
 	server := api.NewServer(eng, ws)
 	server.SetTargets(cfg.Targets)             // ARCH-02/EASE-03：常用目标地址接入

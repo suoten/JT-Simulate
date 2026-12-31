@@ -8,18 +8,18 @@ import (
 // ==================== JT/T 1078-2022 新增消息 ====================
 
 const (
-	MsgIDTermAVReq9103     uint16 = 0x9103 // 终端请求音视频资源(2016)
-	MsgIDTermAVResp9104    uint16 = 0x9104 // 终端请求音视频资源应答(2016)
-	MsgIDCtrlReq9105       uint16 = 0x9105 // 呼叫控制请求(2016)
-	MsgIDCtrlResp9106      uint16 = 0x9106 // 呼叫控制应答(2016)
-	MsgIDDownloadReq9205   uint16 = 0x9205 // 音视频下载请求(2016)
-	MsgIDDownloadResp9206  uint16 = 0x9206 // 音视频下载应答(2016)
-	MsgIDDownloadCtrl9207  uint16 = 0x9207 // 下载控制(2016)
+	MsgIDTermAVReq9103       uint16 = 0x9103 // 终端请求音视频资源(2016)
+	MsgIDTermAVResp9104      uint16 = 0x9104 // 终端请求音视频资源应答(2016)
+	MsgIDCtrlReq9105         uint16 = 0x9105 // 呼叫控制请求(2016)
+	MsgIDCtrlResp9106        uint16 = 0x9106 // 呼叫控制应答(2016)
+	MsgIDDownloadReq9205     uint16 = 0x9205 // 音视频下载请求(2016)
+	MsgIDDownloadResp9206    uint16 = 0x9206 // 音视频下载应答(2016)
+	MsgIDDownloadCtrl9207    uint16 = 0x9207 // 下载控制(2016)
 	MsgIDDownloadCtrlAck9208 uint16 = 0x9208 // 下载控制应答(2016)
-	MsgIDAlarmVideoReq9401 uint16 = 0x9401 // 报警音视频请求
-	MsgIDAlarmVideoResp9402 uint16 = 0x9402 // 报警音视频应答
-	MsgIDAVParamSet9501    uint16 = 0x9501 // 音视频参数设置
-	MsgIDAVParamQuery9502  uint16 = 0x9502 // 音视频参数查询
+	MsgIDAlarmVideoReq9401   uint16 = 0x9401 // 报警音视频请求
+	MsgIDAlarmVideoResp9402  uint16 = 0x9402 // 报警音视频应答
+	MsgIDAVParamSet9501      uint16 = 0x9501 // 音视频参数设置
+	MsgIDAVParamQuery9502    uint16 = 0x9502 // 音视频参数查询
 
 	// 2022新增
 	MsgIDRealtimeAVReq9101_2022 uint16 = 0x9101 // 实时音视频请求(2022扩展)
@@ -142,10 +142,10 @@ func padTimeLeft(s string, n int) string {
 
 // PlaybackCtrlMessage 0x9203 回放控制
 type PlaybackCtrlMessage struct {
-	LogicalCh  byte
-	CtrlCmd    byte
-	PlaySpeed  byte
-	PlayTime   string // YYYYMMDDHHmmss
+	LogicalCh byte
+	CtrlCmd   byte
+	PlaySpeed byte
+	PlayTime  string // YYYYMMDDHHmmss
 }
 
 func (m *PlaybackCtrlMessage) MsgID() uint16 { return MsgIDPlaybackCtrl }
@@ -180,11 +180,11 @@ func (m *PlaybackCtrlMessage) Unmarshal(data []byte) error {
 
 // PlaybackRespMessage 0x9202 回放应答
 type PlaybackRespMessage struct {
-	RespSeqNum  uint16
-	LogicalCh   byte
-	Result      byte
-	StartTime   string
-	EndTime     string
+	RespSeqNum uint16
+	LogicalCh  byte
+	Result     byte
+	StartTime  string
+	EndTime    string
 }
 
 func (m *PlaybackRespMessage) MsgID() uint16 { return MsgIDPlaybackResp }

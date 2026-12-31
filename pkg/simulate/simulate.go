@@ -34,13 +34,13 @@ func New(cfg *Config) *Simulator {
 // NewDevice 创建设备
 func (s *Simulator) NewDevice(cfg *DeviceConfig) (*Device, error) {
 	baseCfg := &base.DeviceConfig{
-		ID:         cfg.Phone,
-		Protocol:   cfg.Protocol,
-		Phone:      cfg.Phone,
-		Plate:      cfg.Plate,
-		PlateColor: cfg.PlateColor,
-		TargetAddr: cfg.Target,
-		AuthCode:   cfg.AuthCode,
+		ID:            cfg.Phone,
+		Protocol:      cfg.Protocol,
+		Phone:         cfg.Phone,
+		Plate:         cfg.Plate,
+		PlateColor:    cfg.PlateColor,
+		TargetAddr:    cfg.Target,
+		AuthCode:      cfg.AuthCode,
 		ProvinceID:    cfg.ProvinceID,
 		CityID:        cfg.CityID,
 		Manufacturer:  cfg.Manufacturer,
@@ -60,19 +60,19 @@ func (s *Simulator) NewDevice(cfg *DeviceConfig) (*Device, error) {
 
 // DeviceConfig 设备配置
 type DeviceConfig struct {
-	Protocol       string
-	Phone          string
-	Plate          string
-	PlateColor     byte
-	Target         string
-	AuthCode       string
-	ProvinceID     int
-	CityID         int
-	Manufacturer   string
-	TerminalModel  string
-	TerminalID     string
-	StartLat       float64
-	StartLon       float64
+	Protocol      string
+	Phone         string
+	Plate         string
+	PlateColor    byte
+	Target        string
+	AuthCode      string
+	ProvinceID    int
+	CityID        int
+	Manufacturer  string
+	TerminalModel string
+	TerminalID    string
+	StartLat      float64
+	StartLon      float64
 }
 
 // Device 设备

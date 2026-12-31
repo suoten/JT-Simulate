@@ -1,0 +1,209 @@
+// Package e2e 端到端闭环测试（F5 / ROADMAP）。
+//
+// 进程内拉起：内置演示平台（真实 TCP 监听）+ 引擎 + gin 路由（httptest），
+// 通过 HTTP API 完成「启动演示平台 → 创建设备 → 启动 → 断言上线与报文交互 →
+// 停止清理」的完整用户路径，覆盖 jt808 与 gbt32960 两条协议栈。
+// CI 中作为必过门槛（.github/workflows/ci.yml）。
+package e2e
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/gin-gonic/gin"
+	"github.com/suoten/jt-simulate/internal/api/handler"
+	"github.com/suoten/jt-simulate/internal/engine"
+	"github.com/suoten/jt-simulate/internal/workshop"
+)
+
+// e2eEnv 端到端测试环境
+type e2eEnv struct {
+	api *httptest.Server
+}
+
+func newEnv(t *testing.T) *e2eEnv {
+	t.Helper()
+	gin.SetMode(gin.TestMode)
+
+	eng := engine.NewWithStorage(filepath.Join(t.TempDir(), "devices.json"))
+	h := handler.New(eng, workshop.New())
+	r := gin.New()
+	h.RegisterRoutes(r)
+	ts := httptest.NewServer(r)
+	t.Cleanup(func() {
+		h.Shutdown()
+		ts.Close()
+	})
+	return &e2eEnv{api: ts}
+}
+
+// call 执行一次 API 调用，返回响应体 JSON
+func (e *e2eEnv) call(t *testing.T, method, path string, body interface{}) map[string]interface{} {
+	t.Helper()
+	var rd *bytes.Reader
+	if body != nil {
+		b, err := json.Marshal(body)
+		if err != nil {
+			t.Fatalf("marshal body: %v", err)
+		}
+		rd = bytes.NewReader(b)
+	} else {
+		rd = bytes.NewReader(nil)
+	}
+	req, err := http.NewRequest(method, e.api.URL+path, rd)
+	if err != nil {
+		t.Fatalf("new request: %v", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("%s %s: %v", method, path, err)
+	}
+	defer resp.Body.Close()
+	var out map[string]interface{}
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		t.Fatalf("%s %s decode: %v", method, path, err)
+	}
+	return out
+}
+
+// waitFor 轮询直到 cond 成立或超时
+func waitFor(t *testing.T, timeout time.Duration, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		if cond() {
+			return
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	t.Fatalf("等待超时（%s）: %s", timeout, what)
+}
+
+// deviceState 查询指定设备状态（空串表示不存在）
+func (e *e2eEnv) deviceState(t *testing.T, id string) string {
+	t.Helper()
+	out := e.call(t, "GET", "/api/v1/devices", nil)
+	devices, _ := out["devices"].([]interface{})
+	for _, d := range devices {
+		m, _ := d.(map[string]interface{})
+		if m["id"] == id {
+			s, _ := m["state"].(string)
+			return s
+		}
+	}
+	return ""
+}
+
+// runProtocolFlow 通用闭环：启动演示平台 → 建设备 → 启动 → 上线 → 报文交互 → 清理
+func (e *e2eEnv) runProtocolFlow(t *testing.T, protocol, phone string, extra map[string]interface{}) {
+	// 1. 通过 API 启动内置演示平台（默认端口占用时自动退化随机端口）
+	out := e.call(t, "POST", "/api/v1/mock/start", map[string]interface{}{})
+	if ok, _ := out["success"].(bool); !ok {
+		t.Fatalf("启动演示平台失败: %v", out)
+	}
+	st := e.call(t, "GET", "/api/v1/mock/status", nil)
+	port, _ := st["port"].(float64)
+	if port <= 0 {
+		t.Fatalf("演示平台端口无效: %v", st)
+	}
+	target := fmt.Sprintf("127.0.0.1:%d", int(port))
+
+	// 2. 创建设备
+	cfg := map[string]interface{}{
+		"id":                 "e2e-" + protocol,
+		"protocol":           protocol,
+		"phone":              phone,
+		"plate":              "京E12345",
+		"target_addr":        target,
+		"auth_code":          "e2e-auth-1234",
+		"location_interval":  1,
+		"heartbeat_interval": 1,
+	}
+	for k, v := range extra {
+		cfg[k] = v
+	}
+	out = e.call(t, "POST", "/api/v1/devices", cfg)
+	if ok, _ := out["success"].(bool); !ok {
+		t.Fatalf("创建设备失败: %v", out)
+	}
+
+	// 3. 启动设备（真实 TCP 连接到演示平台）
+	out = e.call(t, "POST", "/api/v1/devices/e2e-"+protocol+"/start", nil)
+	if ok, _ := out["success"].(bool); !ok {
+		t.Fatalf("启动设备失败: %v", out)
+	}
+
+	// 4. 断言上线
+	waitFor(t, 15*time.Second, protocol+" 设备上线", func() bool {
+		return e.deviceState(t, "e2e-"+protocol) == "online"
+	})
+
+	// 5. 断言报文交互（注册/登入 + 位置上报会持续产生）
+	waitFor(t, 10*time.Second, protocol+" 报文交互", func() bool {
+		stats := e.call(t, "GET", "/api/v1/stats", nil)
+		msgs, _ := stats["total_messages"].(float64)
+		return msgs > 0
+	})
+
+	// 6. 指标端点可用（T2）
+	req, _ := http.NewRequest("GET", e.api.URL+"/api/v1/metrics", nil)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("metrics 请求失败: %v", err)
+	}
+	body, err := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if err != nil {
+		t.Fatalf("读取 metrics 响应失败: %v", err)
+	}
+	if !bytes.Contains(body, []byte("jt_simulate_devices_online")) {
+		t.Errorf("metrics 输出缺少 jt_simulate_devices_online: %s", body)
+	}
+
+	// 7. 清理：停止 + 删除 + 停演示平台
+	e.call(t, "POST", "/api/v1/devices/e2e-"+protocol+"/stop", nil)
+	waitFor(t, 10*time.Second, protocol+" 设备停止", func() bool {
+		return e.deviceState(t, "e2e-"+protocol) == "offline"
+	})
+	e.call(t, "DELETE", "/api/v1/devices/e2e-"+protocol, nil)
+	e.call(t, "POST", "/api/v1/mock/stop", nil)
+}
+
+// TestJT808ClosedLoop JT/T 808 全链路：注册→鉴权→心跳→位置上报→平台应答
+func TestJT808ClosedLoop(t *testing.T) {
+	newEnv(t).runProtocolFlow(t, "jt808", "013800002012", nil)
+}
+
+// TestGBT32960ClosedLoop GB/T 32960 全链路：车辆登入→实时上报→登出
+func TestGBT32960ClosedLoop(t *testing.T) {
+	newEnv(t).runProtocolFlow(t, "gbt32960", "01380000e202", map[string]interface{}{
+		"vin":   "LFV2A21J8E4E2E001",
+		"iccid": "89860117e2010001",
+	})
+}
+
+// TestMetricsEndpoint metrics 端点在无设备时也应可用（文本格式，非 JSON）
+func TestMetricsEndpoint(t *testing.T) {
+	env := newEnv(t)
+	req, _ := http.NewRequest("GET", env.api.URL+"/api/v1/metrics", nil)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("metrics 请求失败: %v", err)
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("读取 metrics 响应失败: %v", err)
+	}
+	if !bytes.Contains(body, []byte("jt_simulate_devices_total")) {
+		t.Errorf("metrics 缺少 jt_simulate_devices_total: %s", body)
+	}
+}

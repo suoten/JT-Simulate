@@ -197,9 +197,9 @@ func (m *PlaybackReqMessage) Unmarshal(data []byte) error {
 // PTZControlMessage 0x9301 云台控制
 // JT/T 1078-2016: 逻辑通道号(1) + 方向(1) + 速度(1) = 3字节
 type PTZControlMessage struct {
-	LogicalCh  byte // 逻辑通道号
-	Direction  byte // 方向控制：0=停止 1=上 2=下 3=左 4=右 5=左上 6=右上 7=左下 8=右下 9=变倍缩小 10=变倍放大 11=焦距变小 12=焦距变大 13=光圈变小 14=光圈变大
-	Speed      byte // 速度（0-255）
+	LogicalCh byte // 逻辑通道号
+	Direction byte // 方向控制：0=停止 1=上 2=下 3=左 4=右 5=左上 6=右上 7=左下 8=右下 9=变倍缩小 10=变倍放大 11=焦距变小 12=焦距变大 13=光圈变小 14=光圈变大
+	Speed     byte // 速度（0-255）
 }
 
 func (m *PTZControlMessage) MsgID() uint16 { return MsgIDPTZControl }
@@ -224,16 +224,16 @@ func (m *PTZControlMessage) Unmarshal(data []byte) error {
 
 // AVParamMessage 0x9503 音视频参数
 type AVParamMessage struct {
-	SeqNum          uint16
-	LogicalCh       byte
-	AudioFormat     byte
-	AudioChan       byte
-	AudioSample     byte
-	AudioBit        byte
-	VideoFormat     byte
-	Resolution      byte
-	GPSup           byte
-	GPSinterval     byte
+	SeqNum      uint16
+	LogicalCh   byte
+	AudioFormat byte
+	AudioChan   byte
+	AudioSample byte
+	AudioBit    byte
+	VideoFormat byte
+	Resolution  byte
+	GPSup       byte
+	GPSinterval byte
 }
 
 func (m *AVParamMessage) MsgID() uint16 { return MsgIDAVParamResp }

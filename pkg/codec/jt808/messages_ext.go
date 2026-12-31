@@ -128,8 +128,8 @@ func (m *TerminalUpgradeRespMessage) Unmarshal(data []byte) error {
 // ============================== 0x0201 位置查询应答 ==============================
 
 type LocationQueryRespMessage struct {
-	RespSeqNum uint16 // 应答流水号(对应位置查询消息的流水号)
-	LocationMessage      // 嵌入位置信息
+	RespSeqNum      uint16 // 应答流水号(对应位置查询消息的流水号)
+	LocationMessage        // 嵌入位置信息
 }
 
 func (m *LocationQueryRespMessage) MsgID() uint16 { return MsgIDLocationQueryResp }
@@ -309,13 +309,13 @@ func (m *MultimediaUploadMessage) Unmarshal(data []byte) error {
 // ============================== 0x0803 存储多媒体检索 ==============================
 
 type StorageMediaSearchMessage struct {
-	SeqNum      uint16 // 流水号
-	LogicalCh   byte   // 逻辑通道号
-	StartTime   string // 起始时间 YYMMDDHHmmss
-	EndTime     string // 结束时间
-	AlarmFlag   byte   // 报警标志
-	MediaType   byte   // 媒体类型
-	StreamType  byte   // 码流类型
+	SeqNum     uint16 // 流水号
+	LogicalCh  byte   // 逻辑通道号
+	StartTime  string // 起始时间 YYMMDDHHmmss
+	EndTime    string // 结束时间
+	AlarmFlag  byte   // 报警标志
+	MediaType  byte   // 媒体类型
+	StreamType byte   // 码流类型
 }
 
 func (m *StorageMediaSearchMessage) MsgID() uint16 { return MsgIDStorageMediaSearch }
@@ -365,8 +365,8 @@ func (m *StorageMediaSearchMessage) Unmarshal(data []byte) error {
 // ============================== 0x0804 存储多媒体上传 ==============================
 
 type StorageMediaUploadMessage struct {
-	RespSeqNum  uint16 // 应答流水号
-	Result      byte   // 0=成功 1=失败
+	RespSeqNum   uint16 // 应答流水号
+	Result       byte   // 0=成功 1=失败
 	MultimediaID uint32 // 多媒体ID
 	PackageSize  byte   // 每包大小
 	Offset       uint16 // 起始偏移
@@ -433,11 +433,11 @@ func (m *PhotoCommandRespMessage) Unmarshal(data []byte) error {
 // ============================== 0x0901 报警附件 ==============================
 
 type AlarmAttachmentMessage struct {
-	VehicleColor  byte   // 车牌颜色
-	VehiclePlate  string // 车牌号码
-	AlarmID       uint16 // 报警ID
+	VehicleColor   byte   // 车牌颜色
+	VehiclePlate   string // 车牌号码
+	AlarmID        uint16 // 报警ID
 	AttachmentTime string // 附件时间 YYMMDDHHmmss
-	AttachmentLen uint16 // 附件数据长度
+	AttachmentLen  uint16 // 附件数据长度
 	AttachmentData []byte // 附件数据
 }
 
@@ -521,8 +521,8 @@ func (m *AlarmAttachmentRespMessage) Unmarshal(data []byte) error {
 // ============================== 0x0A00 终端RSA公钥 ==============================
 
 type RSAPublicKeyMessage struct {
-	EModule    []byte // RSA模数(e)
-	Exponent   []byte // RSA指数(公钥指数)
+	EModule  []byte // RSA模数(e)
+	Exponent []byte // RSA指数(公钥指数)
 }
 
 func (m *RSAPublicKeyMessage) MsgID() uint16 { return MsgIDRSAPublicKey }
@@ -558,8 +558,8 @@ func (m *RSAPublicKeyMessage) Unmarshal(data []byte) error {
 // ============================== 0x8A00 平台RSA公钥下发 ==============================
 
 type RSADistributeMessage struct {
-	EModule    []byte // RSA模数
-	Exponent   []byte // RSA指数
+	EModule  []byte // RSA模数
+	Exponent []byte // RSA指数
 }
 
 func (m *RSADistributeMessage) MsgID() uint16 { return MsgIDRSADistribute }
@@ -641,12 +641,12 @@ func (m *ElectronicWaybillMessage) Unmarshal(data []byte) error {
 // ============================== 0x8604 多边形区域设置 ==============================
 
 type PolygonAreaSetMessage struct {
-	AreaID    uint32   // 区域ID
-	Attr      uint16   // 区域属性
-	StartTime string   // 起始时间 HHMMSS
-	EndTime   string   // 结束时间
-	SpeedLimit uint16  // 最高速度
-	Points    []PolygonPoint // 顶点
+	AreaID     uint32         // 区域ID
+	Attr       uint16         // 区域属性
+	StartTime  string         // 起始时间 HHMMSS
+	EndTime    string         // 结束时间
+	SpeedLimit uint16         // 最高速度
+	Points     []PolygonPoint // 顶点
 }
 
 type PolygonPoint struct {
@@ -727,21 +727,21 @@ func (m *PolygonAreaSetMessage) Unmarshal(data []byte) error {
 // ============================== 0x8606 路线设置 ==============================
 
 type RouteSetMessage struct {
-	RouteID    uint32   // 路线ID
-	Attr       uint16   // 路线属性
-	StartTime  string   // 起始时间 HHMMSS
-	EndTime    string   // 结束时间
-	Points     []RoutePoint // 苐点
+	RouteID   uint32       // 路线ID
+	Attr      uint16       // 路线属性
+	StartTime string       // 起始时间 HHMMSS
+	EndTime   string       // 结束时间
+	Points    []RoutePoint // 苐点
 }
 
 type RoutePoint struct {
-	PointID    uint32  // 路段ID
-	Lat        float64 // 纬度
-	Lon        float64 // 经度
-	Width      byte    // 路段宽度
-	Attr       byte    // 路段属性
-	MaxSpeed   uint16  // 最高速度
-	MaxDuration uint16 // 最长行驶时间
+	PointID     uint32  // 路段ID
+	Lat         float64 // 纬度
+	Lon         float64 // 经度
+	Width       byte    // 路段宽度
+	Attr        byte    // 路段属性
+	MaxSpeed    uint16  // 最高速度
+	MaxDuration uint16  // 最长行驶时间
 }
 
 func (m *RouteSetMessage) MsgID() uint16 { return MsgIDRouteSet }

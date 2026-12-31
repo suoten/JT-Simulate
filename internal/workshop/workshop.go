@@ -7,12 +7,12 @@ import (
 	"time"
 
 	"github.com/suoten/jt-simulate/pkg/codec/gbt32960"
+	"github.com/suoten/jt-simulate/pkg/codec/jt1045"
+	"github.com/suoten/jt-simulate/pkg/codec/jt1078"
+	"github.com/suoten/jt-simulate/pkg/codec/jt1253"
 	"github.com/suoten/jt-simulate/pkg/codec/jt808"
 	"github.com/suoten/jt-simulate/pkg/codec/jt809"
-	"github.com/suoten/jt-simulate/pkg/codec/jt1078"
 	"github.com/suoten/jt-simulate/pkg/codec/jt905"
-	"github.com/suoten/jt-simulate/pkg/codec/jt1045"
-	"github.com/suoten/jt-simulate/pkg/codec/jt1253"
 	"github.com/suoten/jt-simulate/pkg/types"
 )
 
@@ -136,8 +136,8 @@ func (w *Workshop) buildJT808Body(msgID uint16, f map[string]interface{}, ver201
 	case jt808.MsgIDCommand:
 		return &jt808.CommandMessage{
 			Params: []jt808.ParamItem{{
-				ParamID: uint32(getInt(f, "param_id")),
-				ParamLen: byte(len(getString(f, "param_value"))),
+				ParamID:    uint32(getInt(f, "param_id")),
+				ParamLen:   byte(len(getString(f, "param_value"))),
 				ParamValue: []byte(getString(f, "param_value")),
 			}},
 		}, nil
@@ -153,8 +153,8 @@ func (w *Workshop) buildJT808Body(msgID uint16, f map[string]interface{}, ver201
 	case jt808.MsgIDParamResp:
 		return &jt808.ParamRespMessage{
 			Params: []jt808.ParamItem{{
-				ParamID: uint32(getInt(f, "param_id")),
-				ParamLen: byte(len(getString(f, "param_value"))),
+				ParamID:    uint32(getInt(f, "param_id")),
+				ParamLen:   byte(len(getString(f, "param_value"))),
 				ParamValue: []byte(getString(f, "param_value")),
 			}},
 		}, nil
@@ -234,9 +234,9 @@ func (w *Workshop) buildJT808Body(msgID uint16, f map[string]interface{}, ver201
 	case jt808.MsgIDAlarmAttachment:
 		return &jt808.AlarmAttachmentMessage{
 			VehicleColor: getByte(f, "vehicle_color"), VehiclePlate: getString(f, "vehicle_plate"),
-			AlarmID: uint16(getInt(f, "alarm_id")),
+			AlarmID:        uint16(getInt(f, "alarm_id")),
 			AttachmentTime: time.Now().Format("060102150405"),
-			AttachmentLen: uint16(getInt(f, "attachment_len")),
+			AttachmentLen:  uint16(getInt(f, "attachment_len")),
 			AttachmentData: []byte{},
 		}, nil
 	case jt808.MsgIDAlarmAttachmentResp:
@@ -290,7 +290,7 @@ func (w *Workshop) buildJT808Body(msgID uint16, f map[string]interface{}, ver201
 		return &jt808.CircularAreaSetMessage{
 			AreaID: uint32(getInt(f, "area_id")), Attr: uint16(getInt(f, "attr")),
 			CenterLat: getFloat64(f, "latitude"), CenterLon: getFloat64(f, "longitude"),
-			Radius: uint32(getInt(f, "radius")),
+			Radius:    uint32(getInt(f, "radius")),
 			StartTime: getString(f, "start_time"), EndTime: getString(f, "end_time"),
 		}, nil
 	case jt808.MsgIDRectAreaSet:
@@ -303,7 +303,7 @@ func (w *Workshop) buildJT808Body(msgID uint16, f map[string]interface{}, ver201
 	case jt808.MsgIDPolygonAreaSet:
 		return &jt808.PolygonAreaSetMessage{
 			AreaID: uint32(getInt(f, "area_id")), Attr: uint16(getInt(f, "attr")),
-			Points: []jt808.PolygonPoint{{Lat: getFloat64(f, "lat1"), Lon: getFloat64(f, "lon1")}},
+			Points:    []jt808.PolygonPoint{{Lat: getFloat64(f, "lat1"), Lon: getFloat64(f, "lon1")}},
 			StartTime: getString(f, "start_time"), EndTime: getString(f, "end_time"),
 		}, nil
 	case jt808.MsgIDRouteSet:
@@ -312,7 +312,7 @@ func (w *Workshop) buildJT808Body(msgID uint16, f map[string]interface{}, ver201
 			StartTime: getString(f, "start_time"), EndTime: getString(f, "end_time"),
 			Points: []jt808.RoutePoint{{
 				PointID: uint32(getInt(f, "point_id")),
-				Lat: getFloat64(f, "latitude"), Lon: getFloat64(f, "longitude"),
+				Lat:     getFloat64(f, "latitude"), Lon: getFloat64(f, "longitude"),
 				Width: getByte(f, "width"), Attr: getByte(f, "point_attr"),
 				MaxSpeed: uint16(getInt(f, "max_speed")), MaxDuration: uint16(getInt(f, "max_duration")),
 			}},
@@ -346,7 +346,7 @@ func (w *Workshop) buildJT808Body(msgID uint16, f map[string]interface{}, ver201
 		}, nil
 	case jt808.MsgIDMultimediaUpload:
 		return &jt808.MultimediaUploadMessage{
-			MultimediaID: uint32(getInt(f, "multimedia_id")),
+			MultimediaID:   uint32(getInt(f, "multimedia_id")),
 			MultimediaType: getByte(f, "multimedia_type"), Format: getByte(f, "format"),
 			PlayTime: uint16(getInt(f, "play_time")), PackageSize: getByte(f, "package_size"),
 			TotalPackages: uint16(getInt(f, "total_packages")), Offset: uint16(getInt(f, "offset")),
@@ -363,7 +363,7 @@ func (w *Workshop) buildJT808Body(msgID uint16, f map[string]interface{}, ver201
 		return &jt808.StorageMediaUploadMessage{
 			RespSeqNum: uint16(getInt(f, "resp_seq_num")), Result: getByte(f, "result"),
 			MultimediaID: uint32(getInt(f, "multimedia_id")),
-			PackageSize: getByte(f, "package_size"), Offset: uint16(getInt(f, "offset")),
+			PackageSize:  getByte(f, "package_size"), Offset: uint16(getInt(f, "offset")),
 		}, nil
 	case jt808.MsgIDPhotoCommand:
 		return &jt808.PhotoCommandMessage{
@@ -375,7 +375,7 @@ func (w *Workshop) buildJT808Body(msgID uint16, f map[string]interface{}, ver201
 		return &jt808.PhotoCommandRespMessage{
 			RespSeqNum: uint16(getInt(f, "resp_seq_num")), Result: getByte(f, "result"),
 			MultimediaID: uint32(getInt(f, "multimedia_id")),
-			ChannelID: getByte(f, "channel_id"), PackageSize: uint16(getInt(f, "package_size")),
+			ChannelID:    getByte(f, "channel_id"), PackageSize: uint16(getInt(f, "package_size")),
 		}, nil
 
 	// ==================== CAN数据 ====================
@@ -492,9 +492,9 @@ func (w *Workshop) encodeJT809(msgID uint16, req *EncodeRequest) *EncodeResponse
 	case jt809.MsgIDStatisticsMsg:
 		body := &jt809.StatisticsMessage{
 			VehicleColor: vc, VehiclePlate: vp,
-			TotalMsgCount: uint32(getInt(req.Fields, "total_msg")),
-			LocationCount: uint32(getInt(req.Fields, "loc_count")),
-			AlarmCount:    uint32(getInt(req.Fields, "alarm_count")),
+			TotalMsgCount:  uint32(getInt(req.Fields, "total_msg")),
+			LocationCount:  uint32(getInt(req.Fields, "loc_count")),
+			AlarmCount:     uint32(getInt(req.Fields, "alarm_count")),
 			OnlineDuration: uint32(getInt(req.Fields, "online_duration")),
 		}
 		bodyBytes, _ = body.Marshal()
@@ -680,8 +680,8 @@ func (w *Workshop) encodeJT905(msgID uint16, req *EncodeRequest) *EncodeResponse
 	case jt905.MsgIDTaxiPrice:
 		body = &jt905.TaxiPriceMessage{
 			StartTime: now, UnitPrice: uint16(getInt(req.Fields, "unit_price")),
-			UnitDistance: uint16(getInt(req.Fields, "unit_distance")),
-			PerKmPrice: uint16(getInt(req.Fields, "per_km_price")),
+			UnitDistance:   uint16(getInt(req.Fields, "unit_distance")),
+			PerKmPrice:     uint16(getInt(req.Fields, "per_km_price")),
 			NightSurcharge: uint16(getInt(req.Fields, "night_surcharge")),
 		}
 	case jt905.MsgIDTaxiAd:
@@ -714,7 +714,7 @@ func (w *Workshop) encodeJT1045(msgID uint16, req *EncodeRequest) *EncodeRespons
 			VehicleColor: vc, VehiclePlate: vp, AlarmTime: now,
 			AlarmType: uint16(getInt(req.Fields, "alarm_type")), AlarmLevel: getByte(req.Fields, "alarm_level"),
 			AlarmParam: uint16(getInt(req.Fields, "alarm_param")),
-			Lat: lat, Lon: lon, Altitude: uint16(getInt(req.Fields, "altitude")),
+			Lat:        lat, Lon: lon, Altitude: uint16(getInt(req.Fields, "altitude")),
 			Speed: uint16(getInt(req.Fields, "speed")), Direction: uint16(getInt(req.Fields, "direction")),
 		}
 	case jt1045.MsgIDDSMAlarm:
@@ -722,16 +722,16 @@ func (w *Workshop) encodeJT1045(msgID uint16, req *EncodeRequest) *EncodeRespons
 			VehicleColor: vc, VehiclePlate: vp, AlarmTime: now,
 			AlarmType: uint16(getInt(req.Fields, "alarm_type")), AlarmLevel: getByte(req.Fields, "alarm_level"),
 			AlarmParam: uint16(getInt(req.Fields, "alarm_param")),
-			Lat: lat, Lon: lon,
+			Lat:        lat, Lon: lon,
 			Speed: uint16(getInt(req.Fields, "speed")), Direction: uint16(getInt(req.Fields, "direction")),
 		}
 	case jt1045.MsgIDTireAlarm:
 		body = &jt1045.TireAlarmMessage{
 			VehicleColor: vc, VehiclePlate: vp, AlarmTime: now,
 			TirePosition: getByte(req.Fields, "tire_position"),
-			Pressure: uint16(getInt(req.Fields, "pressure")),
-			Temp: int16(getInt(req.Fields, "temp")),
-			Battery: getByte(req.Fields, "battery"), AlarmFlag: getByte(req.Fields, "alarm_flag"),
+			Pressure:     uint16(getInt(req.Fields, "pressure")),
+			Temp:         int16(getInt(req.Fields, "temp")),
+			Battery:      getByte(req.Fields, "battery"), AlarmFlag: getByte(req.Fields, "alarm_flag"),
 		}
 	case jt1045.MsgIDADASData:
 		body = &jt1045.ADASDataMessage{
@@ -739,9 +739,9 @@ func (w *Workshop) encodeJT1045(msgID uint16, req *EncodeRequest) *EncodeRespons
 			AlarmType: uint16(getInt(req.Fields, "alarm_type")), AlarmLevel: getByte(req.Fields, "alarm_level"),
 			Lat: lat, Lon: lon,
 			Speed: uint16(getInt(req.Fields, "speed")), Direction: uint16(getInt(req.Fields, "direction")),
-			VehicleNo: getString(req.Fields, "vehicle_no"),
+			VehicleNo:    getString(req.Fields, "vehicle_no"),
 			VehicleSpeed: uint16(getInt(req.Fields, "vehicle_speed")),
-			Distance: uint16(getInt(req.Fields, "distance")),
+			Distance:     uint16(getInt(req.Fields, "distance")),
 		}
 	default:
 		body = &jt808.RawMessage{ID: msgID}
@@ -790,10 +790,10 @@ func (w *Workshop) encodeJT1253(msgID uint16, req *EncodeRequest) *EncodeRespons
 	case jt1253.MsgIDUnloadReport:
 		body = &jt1253.UnloadReportMessage{
 			VehicleColor: vc, VehiclePlate: vp, UnloadTime: now,
-			HazardClass: getByte(req.Fields, "hazard_class"),
+			HazardClass:  getByte(req.Fields, "hazard_class"),
 			UnloadAmount: uint32(getInt(req.Fields, "unload_amount")),
-			UnloadPlace: getString(req.Fields, "unload_place"),
-			Lat: lat, Lon: lon,
+			UnloadPlace:  getString(req.Fields, "unload_place"),
+			Lat:          lat, Lon: lon,
 		}
 	default:
 		body = &jt808.RawMessage{ID: msgID}

@@ -13,12 +13,12 @@ import (
 
 // StressConfig 压测配置
 type StressConfig struct {
-	DeviceCount  int    `json:"device_count"`
-	Duration     int    `json:"duration"` // 秒
-	TargetAddr   string `json:"target_addr"`
-	Protocol     string `json:"protocol"`
-	PhoneStart   string `json:"phone_start"`
-	Interval     int    `json:"interval"` // 位置上报间隔（秒）
+	DeviceCount int    `json:"device_count"`
+	Duration    int    `json:"duration"` // 秒
+	TargetAddr  string `json:"target_addr"`
+	Protocol    string `json:"protocol"`
+	PhoneStart  string `json:"phone_start"`
+	Interval    int    `json:"interval"` // 位置上报间隔（秒）
 }
 
 // StressResult 压测结果
@@ -96,7 +96,7 @@ func (e *StressEngine) Run(ctx context.Context, cfg *StressConfig) (*StressResul
 	}()
 
 	result := &StressResult{
-		StartTime:   time.Now(),
+		StartTime:    time.Now(),
 		TotalDevices: int64(cfg.DeviceCount),
 	}
 	e.mu.Lock()
@@ -144,18 +144,18 @@ func (e *StressEngine) Run(ctx context.Context, cfg *StressConfig) (*StressResul
 
 		phone := incrementPhone(cfg.PhoneStart, i)
 		devCfg := &base.DeviceConfig{
-			ID:               phone,
-			Protocol:         protocol,
-			Phone:            phone,
-			Plate:            fmt.Sprintf("测%05d", i),
-			PlateColor:       2,
-			TargetAddr:       cfg.TargetAddr,
-			AuthCode:         "stress_test",
-			ProvinceID:       11,
-			CityID:           100,
-			Manufacturer:     "STRESS",
-			TerminalModel:    "S-100",
-			TerminalID:       fmt.Sprintf("%07d", i),
+			ID:                phone,
+			Protocol:          protocol,
+			Phone:             phone,
+			Plate:             fmt.Sprintf("测%05d", i),
+			PlateColor:        2,
+			TargetAddr:        cfg.TargetAddr,
+			AuthCode:          "stress_test",
+			ProvinceID:        11,
+			CityID:            100,
+			Manufacturer:      "STRESS",
+			TerminalModel:     "S-100",
+			TerminalID:        fmt.Sprintf("%07d", i),
 			HeartbeatInterval: 60,
 			LocationInterval:  cfg.Interval,
 			ReconnectInterval: 15,

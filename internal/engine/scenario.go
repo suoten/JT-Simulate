@@ -18,21 +18,21 @@ type Scenario struct {
 
 // ScenarioStep 场景步骤
 type ScenarioStep struct {
-	Name     string                 `json:"name"`
-	Action   string                 `json:"action"`   // send, wait, alarm, location
-	Delay    int                    `json:"delay"`    // 延迟(毫秒)
-	Params   map[string]interface{} `json:"params"`
+	Name   string                 `json:"name"`
+	Action string                 `json:"action"` // send, wait, alarm, location
+	Delay  int                    `json:"delay"`  // 延迟(毫秒)
+	Params map[string]interface{} `json:"params"`
 }
 
 // ScenarioEngine 场景引擎
 type ScenarioEngine struct {
-	mu           sync.RWMutex
-	scenarios    map[string]*Scenario
-	running      bool
-	runningName  string
-	cancel       context.CancelFunc
-	currentStep  int
-	totalSteps   int
+	mu          sync.RWMutex
+	scenarios   map[string]*Scenario
+	running     bool
+	runningName string
+	cancel      context.CancelFunc
+	currentStep int
+	totalSteps  int
 }
 
 // NewScenarioEngine 创建场景引擎

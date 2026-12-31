@@ -108,21 +108,21 @@ var recvBufPool = sync.Pool{}
 
 // Simulator 仿真器基类
 type Simulator struct {
-	config *DeviceConfig
-	rt     runtimeState // 运行时状态（带锁）
-	state  atomic.Int32
-	conn   net.Conn
-	connMu sync.RWMutex
+	config  *DeviceConfig
+	rt      runtimeState // 运行时状态（带锁）
+	state   atomic.Int32
+	conn    net.Conn
+	connMu  sync.RWMutex
 	writeMu sync.Mutex // 串行化单连接写操作（BUG-09）
-	seqNum uint16
-	seqMu  sync.Mutex
+	seqNum  uint16
+	seqMu   sync.Mutex
 
-	cancelMu   sync.Mutex
-	sessionActive bool             // 是否存在进行中的会话（Connect 置位，Disconnect 清除）
-	rootCtx    context.Context    // 会话生命周期：Connect 创建，Disconnect 取消
-	rootCancel context.CancelFunc
-	connCtx    context.Context    // 当前连接生命周期：connectAndRun 创建，断线/被替换时取消
-	connCancel context.CancelFunc
+	cancelMu      sync.Mutex
+	sessionActive bool            // 是否存在进行中的会话（Connect 置位，Disconnect 清除）
+	rootCtx       context.Context // 会话生命周期：Connect 创建，Disconnect 取消
+	rootCancel    context.CancelFunc
+	connCtx       context.Context // 当前连接生命周期：connectAndRun 创建，断线/被替换时取消
+	connCancel    context.CancelFunc
 
 	wg            sync.WaitGroup
 	onRecv        MessageHandler

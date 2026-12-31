@@ -8,9 +8,9 @@ import (
 
 // ConnectReqMessage 0x1001 下级平台请求连接
 type ConnectReqMessage struct {
-	UserName   uint32
-	Password   string
-	DownLinkIP string
+	UserName     uint32
+	Password     string
+	DownLinkIP   string
 	DownLinkPort uint32
 }
 
@@ -62,9 +62,9 @@ func (m *ConnectReqMessage) Unmarshal(data []byte) error {
 
 // ConnectRspMessage 0x1002 连接应答
 type ConnectRspMessage struct {
-	Result      byte
-	VerifyCode  uint32
-	DownLinkIP  string
+	Result       byte
+	VerifyCode   uint32
+	DownLinkIP   string
 	DownLinkPort uint32
 }
 
@@ -105,16 +105,16 @@ func (m *ConnectRspMessage) Unmarshal(data []byte) error {
 // LinktestReqMessage 0x1005 链路保持请求
 type LinktestReqMessage struct{}
 
-func (m *LinktestReqMessage) MsgID() uint16                  { return MsgIDUpLinktestReq }
-func (m *LinktestReqMessage) Marshal() ([]byte, error)       { return nil, nil }
-func (m *LinktestReqMessage) Unmarshal(data []byte) error     { return nil }
+func (m *LinktestReqMessage) MsgID() uint16               { return MsgIDUpLinktestReq }
+func (m *LinktestReqMessage) Marshal() ([]byte, error)    { return nil, nil }
+func (m *LinktestReqMessage) Unmarshal(data []byte) error { return nil }
 
 // LinktestRspMessage 0x1006 链路保持应答
 type LinktestRspMessage struct{}
 
-func (m *LinktestRspMessage) MsgID() uint16                  { return MsgIDUpLinktestRsp }
-func (m *LinktestRspMessage) Marshal() ([]byte, error)       { return nil, nil }
-func (m *LinktestRspMessage) Unmarshal(data []byte) error     { return nil }
+func (m *LinktestRspMessage) MsgID() uint16               { return MsgIDUpLinktestRsp }
+func (m *LinktestRspMessage) Marshal() ([]byte, error)    { return nil, nil }
+func (m *LinktestRspMessage) Unmarshal(data []byte) error { return nil }
 
 // LocationMessage 0x1205 上报车辆定位
 type LocationMessage struct {
@@ -202,15 +202,15 @@ func (m *LocationMessage) Unmarshal(data []byte) error {
 
 // AlarmMessage 0x1300 上报报警
 type AlarmMessage struct {
-	VehicleColor  byte
-	VehiclePlate  string
-	AlarmSource   byte
-	AlarmType     uint16
-	AlarmTime     string
-	Lat           float64
-	Lon           float64
-	Speed         uint16
-	Direction     uint16
+	VehicleColor byte
+	VehiclePlate string
+	AlarmSource  byte
+	AlarmType    uint16
+	AlarmTime    string
+	Lat          float64
+	Lon          float64
+	Speed        uint16
+	Direction    uint16
 }
 
 func (m *AlarmMessage) MsgID() uint16 { return MsgIDAlarmMsg }

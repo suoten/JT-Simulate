@@ -18,29 +18,29 @@ const (
 	MsgIDDnLinktestRsp   uint16 = 0x9006 // 从链路连接保持应答
 
 	// ==================== 车辆报文类（主链路） ====================
-	MsgIDUploadCarMsg      uint16 = 0x1200 // 车辆信息上报（主链路）
-	MsgIDStartupMsg        uint16 = 0x1202 // 车辆启动（主链路）
-	MsgIDShutdownMsg       uint16 = 0x1203 // 车辆关闭（主链路）
-	MsgIDLocationMsg       uint16 = 0x1205 // 车辆定位上报（主链路）
-	MsgIDAlarmMsg          uint16 = 0x1300 // 报警上报（主链路）
-	MsgIDHistoryLocation   uint16 = 0x1206 // 历史定位上报
+	MsgIDUploadCarMsg    uint16 = 0x1200 // 车辆信息上报（主链路）
+	MsgIDStartupMsg      uint16 = 0x1202 // 车辆启动（主链路）
+	MsgIDShutdownMsg     uint16 = 0x1203 // 车辆关闭（主链路）
+	MsgIDLocationMsg     uint16 = 0x1205 // 车辆定位上报（主链路）
+	MsgIDAlarmMsg        uint16 = 0x1300 // 报警上报（主链路）
+	MsgIDHistoryLocation uint16 = 0x1206 // 历史定位上报
 
 	// ==================== 车辆报文类（从链路） ====================
-	MsgIDDownloadCarMsg    uint16 = 0x9200 // 车辆信息下发（从链路）
-	MsgIDStartupAckMsg     uint16 = 0x9202 // 车辆启动应答（从链路）
-	MsgIDShutdownAckMsg    uint16 = 0x9203 // 车辆关闭应答（从链路）
-	MsgIDLocationAckMsg    uint16 = 0x9205 // 定位上报应答（从链路）
-	MsgIDAlarmAckMsg       uint16 = 0x9300 // 报警应答（从链路）
+	MsgIDDownloadCarMsg     uint16 = 0x9200 // 车辆信息下发（从链路）
+	MsgIDStartupAckMsg      uint16 = 0x9202 // 车辆启动应答（从链路）
+	MsgIDShutdownAckMsg     uint16 = 0x9203 // 车辆关闭应答（从链路）
+	MsgIDLocationAckMsg     uint16 = 0x9205 // 定位上报应答（从链路）
+	MsgIDAlarmAckMsg        uint16 = 0x9300 // 报警应答（从链路）
 	MsgIDHistoryLocationAck uint16 = 0x9206 // 历史定位应答
 
 	// ==================== 车辆管理类（主链路） ====================
-	MsgIDSyncVehicleMsg    uint16 = 0x1601 // 同步车辆请求（主链路）
-	MsgIDSyncVehicleRsp    uint16 = 0x1602 // 同步车辆应答（主链路）
-	MsgIDSubscribeMsg      uint16 = 0x1603 // 订阅车辆（主链路）
-	MsgIDUnsubscribeMsg    uint16 = 0x1604 // 取消订阅（主链路）
-	MsgIDQueryVehicleMsg   uint16 = 0x1605 // 查询车辆（主链路）
-	MsgIDQueryVehicleRsp   uint16 = 0x1606 // 查询车辆应答（主链路）
-	MsgIDBatchSubscribeMsg uint16 = 0x1607 // 批量订阅车辆
+	MsgIDSyncVehicleMsg      uint16 = 0x1601 // 同步车辆请求（主链路）
+	MsgIDSyncVehicleRsp      uint16 = 0x1602 // 同步车辆应答（主链路）
+	MsgIDSubscribeMsg        uint16 = 0x1603 // 订阅车辆（主链路）
+	MsgIDUnsubscribeMsg      uint16 = 0x1604 // 取消订阅（主链路）
+	MsgIDQueryVehicleMsg     uint16 = 0x1605 // 查询车辆（主链路）
+	MsgIDQueryVehicleRsp     uint16 = 0x1606 // 查询车辆应答（主链路）
+	MsgIDBatchSubscribeMsg   uint16 = 0x1607 // 批量订阅车辆
 	MsgIDBatchUnsubscribeMsg uint16 = 0x1608 // 批量取消订阅
 
 	// ==================== 车辆管理类（从链路） ====================
@@ -52,38 +52,38 @@ const (
 	MsgIDQueryVehicleDnRsp uint16 = 0x9606 // 查询车辆应答（从链路）
 
 	// ==================== 报警类（主链路） ====================
-	MsgIDAlarmUpdateMsg    uint16 = 0x1301 // 报警更新上报
-	MsgIDAlarmForwardMsg   uint16 = 0x1302 // 报警转发上报
-	MsgIDAlarmStatistics   uint16 = 0x1303 // 报警统计上报
+	MsgIDAlarmUpdateMsg  uint16 = 0x1301 // 报警更新上报
+	MsgIDAlarmForwardMsg uint16 = 0x1302 // 报警转发上报
+	MsgIDAlarmStatistics uint16 = 0x1303 // 报警统计上报
 
 	// ==================== 驾驶员类（主链路） ====================
-	MsgIDDriverInfoMsg     uint16 = 0x1701 // 驾驶员信息上报
-	MsgIDDriverInfoRsp     uint16 = 0x1702 // 驾驶员信息应答
+	MsgIDDriverInfoMsg uint16 = 0x1701 // 驾驶员信息上报
+	MsgIDDriverInfoRsp uint16 = 0x1702 // 驾驶员信息应答
 
 	// ==================== 电子运单类（主链路） ====================
-	MsgIDEWaybillUpMsg     uint16 = 0x1801 // 电子运单上报
-	MsgIDEWaybillDnMsg     uint16 = 0x9801 // 电子运单下发
+	MsgIDEWaybillUpMsg uint16 = 0x1801 // 电子运单上报
+	MsgIDEWaybillDnMsg uint16 = 0x9801 // 电子运单下发
 
 	// ==================== 多媒体类（主链路） ====================
-	MsgIDMultimediaSearchMsg  uint16 = 0x1401 // 多媒体检索请求
-	MsgIDMultimediaSearchRsp  uint16 = 0x1402 // 多媒体检索应答
-	MsgIDMultimediaUploadMsg  uint16 = 0x1403 // 多媒体上传请求
-	MsgIDMultimediaUploadRsp  uint16 = 0x1404 // 多媒体上传应答
+	MsgIDMultimediaSearchMsg   uint16 = 0x1401 // 多媒体检索请求
+	MsgIDMultimediaSearchRsp   uint16 = 0x1402 // 多媒体检索应答
+	MsgIDMultimediaUploadMsg   uint16 = 0x1403 // 多媒体上传请求
+	MsgIDMultimediaUploadRsp   uint16 = 0x1404 // 多媒体上传应答
 	MsgIDMultimediaDownloadMsg uint16 = 0x1405 // 多媒体下载请求
 	MsgIDMultimediaDownloadRsp uint16 = 0x1406 // 多媒体下载应答
-	MsgIDMultimediaForwardMsg uint16 = 0x1407 // 多媒体转发
+	MsgIDMultimediaForwardMsg  uint16 = 0x1407 // 多媒体转发
 
 	// ==================== 报文统计类（主链路） ====================
-	MsgIDStatisticsMsg     uint16 = 0x1501 // 报文统计上报
-	MsgIDStatisticsRsp     uint16 = 0x1502 // 报文统计应答
+	MsgIDStatisticsMsg uint16 = 0x1501 // 报文统计上报
+	MsgIDStatisticsRsp uint16 = 0x1502 // 报文统计应答
 
 	// ==================== 车辆状态类（主链路） ====================
-	MsgIDVehicleStateMsg   uint16 = 0x1201 // 车辆状态上报
-	MsgIDVehicleStateAck   uint16 = 0x9201 // 车辆状态应答
+	MsgIDVehicleStateMsg uint16 = 0x1201 // 车辆状态上报
+	MsgIDVehicleStateAck uint16 = 0x9201 // 车辆状态应答
 
 	// ==================== 从链路下行控制 ====================
-	MsgIDDownloadCmdMsg    uint16 = 0x9301 // 下发报文请求
-	MsgIDDownloadCmdRsp    uint16 = 0x1304 // 下发报文应答
+	MsgIDDownloadCmdMsg uint16 = 0x9301 // 下发报文请求
+	MsgIDDownloadCmdRsp uint16 = 0x1304 // 下发报文应答
 )
 
 // ==================== 809版本定义 ====================

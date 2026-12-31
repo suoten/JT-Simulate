@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/suoten/jt-simulate/internal/logger"
+	"github.com/suoten/jt-simulate/internal/metrics"
 	gbt32960codec "github.com/suoten/jt-simulate/pkg/codec/gbt32960"
 	"github.com/suoten/jt-simulate/pkg/codec/jt808"
 	"github.com/suoten/jt-simulate/pkg/types"
@@ -85,7 +86,9 @@ func (s *Server) Start(port int) error {
 			s.wg.Add(1)
 			go func() {
 				defer s.wg.Done()
+				metrics.MockConns.Add(1)
 				s.serveConn(conn)
+				metrics.MockConns.Add(-1)
 				s.statConn.Add(-1)
 				s.mu.Lock()
 				delete(s.conns, conn)

@@ -32,12 +32,12 @@ const (
 
 // ProtocolVersions 每个协议支持的版本列表
 var ProtocolVersions = map[ProtocolType][]ProtocolVersion{
-	ProtocolJT808:   {VersionJT808_2011, VersionJT808_2013, VersionJT808_2019},
-	ProtocolJT809:   {VersionJT809_2011, VersionJT809_2019},
-	ProtocolJT1078:  {VersionJT1078_2016, VersionJT1078_2022},
-	ProtocolJT905:   {VersionJT905_2014},
-	ProtocolJT1045:  {VersionJT1045_2018},
-	ProtocolJT1253:  {VersionJT1253_2019},
+	ProtocolJT808:    {VersionJT808_2011, VersionJT808_2013, VersionJT808_2019},
+	ProtocolJT809:    {VersionJT809_2011, VersionJT809_2019},
+	ProtocolJT1078:   {VersionJT1078_2016, VersionJT1078_2022},
+	ProtocolJT905:    {VersionJT905_2014},
+	ProtocolJT1045:   {VersionJT1045_2018},
+	ProtocolJT1253:   {VersionJT1253_2019},
 	ProtocolGBT32960: {VersionGBT32960_2016},
 }
 

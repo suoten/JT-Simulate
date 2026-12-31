@@ -3,36 +3,36 @@ package jt1253
 import (
 	"encoding/binary"
 
-	"github.com/suoten/jt-simulate/pkg/codec/charset"
 	"fmt"
+	"github.com/suoten/jt-simulate/pkg/codec/charset"
 )
 
 // ==================== JT/T 1253-2019 完整消息ID ====================
 
 const (
-	MsgIDEWaybill        uint16 = 0x0D01 // 电子运单上报
-	MsgIDHazardAlarm     uint16 = 0x0D02 // 危险品报警
-	MsgIDHazardStatus    uint16 = 0x0D03 // 危险品状态
-	MsgIDUnloadReport    uint16 = 0x0D04 // 卸载报告
-	MsgIDHazardMonitor   uint16 = 0x0D05 // 危险品监测数据
-	MsgIDTempHumidity    uint16 = 0x0D06 // 温湿度数据
-	MsgIDPressure         uint16 = 0x0D07 // 压力数据
-	MsgIDLevel           uint16 = 0x0D08 // 液位数据
-	MsgIDHazardRoute     uint16 = 0x0D09 // 危险品路线偏离
-	MsgIDHazardParking   uint16 = 0x0D0A // 危险品停车超时
-	MsgIDHazardSpeed     uint16 = 0x0D0B // 危险品超速
-	MsgIDEWaybillQuery   uint16 = 0x8D01 // 电子运单查询
-	MsgIDEWaybillResp    uint16 = 0x8D02 // 电子运单下发
-	MsgIDHazardAlarmAck  uint16 = 0x8D03 // 危险品报警确认
-	MsgIDHazardCmd       uint16 = 0x8D04 // 危险品控制指令
-	MsgIDRouteSet        uint16 = 0x8D05 // 危险品路线设置
-	MsgIDRouteDel        uint16 = 0x8D06 // 危险品路线删除
-	MsgIDParkingSet      uint16 = 0x8D07 // 停车区域设置
-	MsgIDParkingDel      uint16 = 0x8D08 // 停车区域删除
-	MsgIDSpeedSet        uint16 = 0x8D09 // 限速设置
-	MsgIDTempThreshold   uint16 = 0x8D0A // 温湿度阈值设置
+	MsgIDEWaybill          uint16 = 0x0D01 // 电子运单上报
+	MsgIDHazardAlarm       uint16 = 0x0D02 // 危险品报警
+	MsgIDHazardStatus      uint16 = 0x0D03 // 危险品状态
+	MsgIDUnloadReport      uint16 = 0x0D04 // 卸载报告
+	MsgIDHazardMonitor     uint16 = 0x0D05 // 危险品监测数据
+	MsgIDTempHumidity      uint16 = 0x0D06 // 温湿度数据
+	MsgIDPressure          uint16 = 0x0D07 // 压力数据
+	MsgIDLevel             uint16 = 0x0D08 // 液位数据
+	MsgIDHazardRoute       uint16 = 0x0D09 // 危险品路线偏离
+	MsgIDHazardParking     uint16 = 0x0D0A // 危险品停车超时
+	MsgIDHazardSpeed       uint16 = 0x0D0B // 危险品超速
+	MsgIDEWaybillQuery     uint16 = 0x8D01 // 电子运单查询
+	MsgIDEWaybillResp      uint16 = 0x8D02 // 电子运单下发
+	MsgIDHazardAlarmAck    uint16 = 0x8D03 // 危险品报警确认
+	MsgIDHazardCmd         uint16 = 0x8D04 // 危险品控制指令
+	MsgIDRouteSet          uint16 = 0x8D05 // 危险品路线设置
+	MsgIDRouteDel          uint16 = 0x8D06 // 危险品路线删除
+	MsgIDParkingSet        uint16 = 0x8D07 // 停车区域设置
+	MsgIDParkingDel        uint16 = 0x8D08 // 停车区域删除
+	MsgIDSpeedSet          uint16 = 0x8D09 // 限速设置
+	MsgIDTempThreshold     uint16 = 0x8D0A // 温湿度阈值设置
 	MsgIDPressureThreshold uint16 = 0x8D0B // 压力阈值设置
-	MsgIDLevelThreshold  uint16 = 0x8D0C // 液位阈值设置
+	MsgIDLevelThreshold    uint16 = 0x8D0C // 液位阈值设置
 )
 
 // MsgInfo1253 1253消息信息
@@ -84,7 +84,7 @@ type HazardStatusMessage struct {
 	VehiclePlate string
 	StatusTime   string
 	HazardClass  byte
-	HazardState  byte   // 状态标志
+	HazardState  byte // 状态标志
 	Lat          float64
 	Lon          float64
 	Speed        uint16

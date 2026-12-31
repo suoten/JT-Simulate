@@ -40,13 +40,13 @@ func (m *StartupMessage) Unmarshal(data []byte) error {
 
 // ShutdownMessage 0x1203 车辆关闭
 type ShutdownMessage struct {
-	VehicleColor  byte
-	VehiclePlate  string
-	ShutdownTime  string
-	Lat           float64
-	Lon           float64
-	Speed         uint16
-	Direction     uint16
+	VehicleColor byte
+	VehiclePlate string
+	ShutdownTime string
+	Lat          float64
+	Lon          float64
+	Speed        uint16
+	Direction    uint16
 }
 
 func (m *ShutdownMessage) MsgID() uint16 { return MsgIDShutdownMsg }
@@ -72,15 +72,15 @@ func (m *ShutdownMessage) Unmarshal(data []byte) error {
 
 // VehicleInfoMessage 0x1200 车辆信息上报
 type VehicleInfoMessage struct {
-	VehicleColor   byte
-	VehiclePlate   string
+	VehicleColor      byte
+	VehiclePlate      string
 	VehicleNationalID string // 车辆国家编号(12字节)
-	VIN            string // 车辆识别码(17字节)
-	VehicleType    uint16 // 车辆类型
+	VIN               string // 车辆识别码(17字节)
+	VehicleType       uint16 // 车辆类型
 	FirstRegisterDate string // 首次注册日期 YYYYMMDD
-	EngineNumber   string // 发动机号
-	VehicleBrand   string // 车辆品牌
-	VehicleModel   string // 车辆型号
+	EngineNumber      string // 发动机号
+	VehicleBrand      string // 车辆品牌
+	VehicleModel      string // 车辆型号
 }
 
 func (m *VehicleInfoMessage) MsgID() uint16 { return MsgIDUploadCarMsg }
@@ -236,26 +236,26 @@ func (m *DisconnectRspMessage) Unmarshal(data []byte) error {
 // DnLinktestReqMessage 0x9005 从链路连接保持请求
 type DnLinktestReqMessage struct{}
 
-func (m *DnLinktestReqMessage) MsgID() uint16                   { return MsgIDDnLinktestReq }
-func (m *DnLinktestReqMessage) Marshal() ([]byte, error)        { return nil, nil }
-func (m *DnLinktestReqMessage) Unmarshal(data []byte) error      { return nil }
+func (m *DnLinktestReqMessage) MsgID() uint16               { return MsgIDDnLinktestReq }
+func (m *DnLinktestReqMessage) Marshal() ([]byte, error)    { return nil, nil }
+func (m *DnLinktestReqMessage) Unmarshal(data []byte) error { return nil }
 
 // DnLinktestRspMessage 0x9006 从链路连接保持应答
 type DnLinktestRspMessage struct{}
 
-func (m *DnLinktestRspMessage) MsgID() uint16                   { return MsgIDDnLinktestRsp }
-func (m *DnLinktestRspMessage) Marshal() ([]byte, error)        { return nil, nil }
-func (m *DnLinktestRspMessage) Unmarshal(data []byte) error      { return nil }
+func (m *DnLinktestRspMessage) MsgID() uint16               { return MsgIDDnLinktestRsp }
+func (m *DnLinktestRspMessage) Marshal() ([]byte, error)    { return nil, nil }
+func (m *DnLinktestRspMessage) Unmarshal(data []byte) error { return nil }
 
 // DriverInfoUpMessage 0x1701 驾驶员信息上报
 type DriverInfoUpMessage struct {
-	VehicleColor  byte
-	VehiclePlate  string
-	DriverName    string
-	DriverID      string
-	Licence       string
-	OrgName       string
-	UploadTime    string
+	VehicleColor byte
+	VehiclePlate string
+	DriverName   string
+	DriverID     string
+	Licence      string
+	OrgName      string
+	UploadTime   string
 }
 
 func (m *DriverInfoUpMessage) MsgID() uint16 { return MsgIDDriverInfoMsg }
@@ -306,19 +306,39 @@ func (m *DriverInfoUpMessage) Unmarshal(data []byte) error {
 	m.VehicleColor = data[0]
 	m.VehiclePlate = trimNull809(data[1:22])
 	offset := 22
-	if offset >= len(data) { return nil }
-	nameLen := int(data[offset]); offset++
-	if offset+nameLen > len(data) { return nil }
-	m.DriverName = string(data[offset:offset+nameLen]); offset += nameLen
-	if offset+20 > len(data) { return nil }
-	m.DriverID = trimNull809(data[offset:offset+20]); offset += 20
-	if offset+40 > len(data) { return nil }
-	m.Licence = trimNull809(data[offset:offset+40]); offset += 40
-	if offset >= len(data) { return nil }
-	orgLen := int(data[offset]); offset++
-	if offset+orgLen > len(data) { return nil }
-	m.OrgName = string(data[offset:offset+orgLen]); offset += orgLen
-	if offset+6 > len(data) { return nil }
+	if offset >= len(data) {
+		return nil
+	}
+	nameLen := int(data[offset])
+	offset++
+	if offset+nameLen > len(data) {
+		return nil
+	}
+	m.DriverName = string(data[offset : offset+nameLen])
+	offset += nameLen
+	if offset+20 > len(data) {
+		return nil
+	}
+	m.DriverID = trimNull809(data[offset : offset+20])
+	offset += 20
+	if offset+40 > len(data) {
+		return nil
+	}
+	m.Licence = trimNull809(data[offset : offset+40])
+	offset += 40
+	if offset >= len(data) {
+		return nil
+	}
+	orgLen := int(data[offset])
+	offset++
+	if offset+orgLen > len(data) {
+		return nil
+	}
+	m.OrgName = string(data[offset : offset+orgLen])
+	offset += orgLen
+	if offset+6 > len(data) {
+		return nil
+	}
 	t := make([]byte, 0, 12)
 	for i := 0; i < 6; i++ {
 		b := data[offset+i]

@@ -13,13 +13,13 @@ import (
 
 // CheckResult 检查结果
 type CheckResult struct {
-	Total     int           `json:"total"`
-	Passed    int           `json:"passed"`
-	Failed    int           `json:"failed"`
-	Warnings  int           `json:"warnings"`
-	Score     int           `json:"score"` // 0-100
-	Grade     string        `json:"grade"` // A/B/C/D/F
-	Items     []CheckItem   `json:"items"`
+	Total    int         `json:"total"`
+	Passed   int         `json:"passed"`
+	Failed   int         `json:"failed"`
+	Warnings int         `json:"warnings"`
+	Score    int         `json:"score"` // 0-100
+	Grade    string      `json:"grade"` // A/B/C/D/F
+	Items    []CheckItem `json:"items"`
 }
 
 // CheckItem 检查项

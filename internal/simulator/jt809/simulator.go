@@ -18,9 +18,9 @@ type Simulator struct {
 	*base.Simulator
 	codec *jt809.JT809Codec
 
-	mu        sync.Mutex
-	msgSN     uint32 // 消息流水号（809 为 4 字节，按标准递增）
-	connected bool
+	mu         sync.Mutex
+	msgSN      uint32 // 消息流水号（809 为 4 字节，按标准递增）
+	connected  bool
 	accessCode uint32 // 下级平台接入码（取自手机号段）
 }
 

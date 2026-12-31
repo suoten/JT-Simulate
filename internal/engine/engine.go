@@ -10,13 +10,13 @@ import (
 
 	"github.com/suoten/jt-simulate/internal/logger"
 	"github.com/suoten/jt-simulate/internal/simulator/base"
-	"github.com/suoten/jt-simulate/pkg/codec/gbt32960"
-	jt809codec "github.com/suoten/jt-simulate/pkg/codec/jt809"
 	gbt32960sim "github.com/suoten/jt-simulate/internal/simulator/gbt32960"
-	jt809sim "github.com/suoten/jt-simulate/internal/simulator/jt809"
 	jt808sim "github.com/suoten/jt-simulate/internal/simulator/jt808"
+	jt809sim "github.com/suoten/jt-simulate/internal/simulator/jt809"
 	"github.com/suoten/jt-simulate/internal/storage"
+	"github.com/suoten/jt-simulate/pkg/codec/gbt32960"
 	"github.com/suoten/jt-simulate/pkg/codec/jt808"
+	jt809codec "github.com/suoten/jt-simulate/pkg/codec/jt809"
 )
 
 // BroadcastFunc 消息广播函数（用于WebSocket实时监控）

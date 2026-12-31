@@ -15,7 +15,7 @@ type RawMessage struct {
 	Data []byte
 }
 
-func (m *RawMessage) MsgID() uint16         { return m.ID }
+func (m *RawMessage) MsgID() uint16            { return m.ID }
 func (m *RawMessage) Marshal() ([]byte, error) { return m.Data, nil }
 func (m *RawMessage) Unmarshal(data []byte) error {
 	m.Data = make([]byte, len(data))
@@ -26,9 +26,9 @@ func (m *RawMessage) Unmarshal(data []byte) error {
 // ============================== 0x0001 终端通用应答 ==============================
 
 type TerminalGeneralRespMessage struct {
-	RespSeqNum   uint16
-	RespMsgID    uint16
-	Result       byte
+	RespSeqNum uint16
+	RespMsgID  uint16
+	Result     byte
 }
 
 func (m *TerminalGeneralRespMessage) MsgID() uint16 { return MsgIDTerminalGeneralResp }
@@ -83,9 +83,9 @@ func (m *PlatformGeneralRespMessage) Unmarshal(data []byte) error {
 
 type HeartbeatMessage struct{}
 
-func (m *HeartbeatMessage) MsgID() uint16                  { return MsgIDHeartbeat }
-func (m *HeartbeatMessage) Marshal() ([]byte, error)       { return nil, nil }
-func (m *HeartbeatMessage) Unmarshal(data []byte) error     { return nil }
+func (m *HeartbeatMessage) MsgID() uint16               { return MsgIDHeartbeat }
+func (m *HeartbeatMessage) Marshal() ([]byte, error)    { return nil, nil }
+func (m *HeartbeatMessage) Unmarshal(data []byte) error { return nil }
 
 // ============================== 0x0100 终端注册 ==============================
 
@@ -220,9 +220,9 @@ func (m *RegisterMessage) Unmarshal(data []byte) error {
 // ============================== 0x8100 终端注册应答 ==============================
 
 type RegisterRespMessage struct {
-	RespSeqNum  uint16
-	Result      byte
-	AuthCode    string
+	RespSeqNum uint16
+	Result     byte
+	AuthCode   string
 }
 
 func (m *RegisterRespMessage) MsgID() uint16 { return MsgIDRegisterResp }
@@ -433,8 +433,8 @@ func (m *LocationMessage) Unmarshal(data []byte) error {
 // ============================== 0x0704 批量位置上报 ==============================
 
 type LocationBatchMessage struct {
-	Type    byte
-	Items   []*LocationMessage
+	Type  byte
+	Items []*LocationMessage
 	// Version 编解码所依据的协议版本：2011/2013 每数据项长度字段为1字节，
 	// 2019 为2字节。消息体无法感知消息头版本，需由调用方指定；
 	// 零值按 2019（2字节）处理以保持默认行为
@@ -526,8 +526,8 @@ type CommandMessage struct {
 }
 
 type ParamItem struct {
-	ParamID uint32
-	ParamLen byte
+	ParamID    uint32
+	ParamLen   byte
 	ParamValue []byte
 }
 
@@ -704,9 +704,9 @@ func (m *TerminalCtrlMessage) Unmarshal(data []byte) error {
 
 type LocationQueryMessage struct{}
 
-func (m *LocationQueryMessage) MsgID() uint16                  { return MsgIDLocationQuery }
-func (m *LocationQueryMessage) Marshal() ([]byte, error)       { return nil, nil }
-func (m *LocationQueryMessage) Unmarshal(data []byte) error     { return nil }
+func (m *LocationQueryMessage) MsgID() uint16               { return MsgIDLocationQuery }
+func (m *LocationQueryMessage) Marshal() ([]byte, error)    { return nil, nil }
+func (m *LocationQueryMessage) Unmarshal(data []byte) error { return nil }
 
 // ============================== 0x8202 临时位置跟踪 ==============================
 
@@ -761,8 +761,8 @@ func (m *ManualAlarmConfirmMessage) Unmarshal(data []byte) error {
 // ============================== 0x8300 文本下发 ==============================
 
 type TextSendMessage struct {
-	Flag     byte
-	Content  string
+	Flag    byte
+	Content string
 }
 
 func (m *TextSendMessage) MsgID() uint16 { return MsgIDTextSend }
@@ -798,9 +798,9 @@ func (m *TextSendMessage) Unmarshal(data []byte) error {
 // ============================== 0x8400 超速报警设置 ==============================
 
 type OverspeedSetMessage struct {
-	SeqNum    uint16
-	Speed     uint16
-	Duration  uint16
+	SeqNum   uint16
+	Speed    uint16
+	Duration uint16
 }
 
 func (m *OverspeedSetMessage) MsgID() uint16 { return MsgIDOverspeedSet }
@@ -826,11 +826,11 @@ func (m *OverspeedSetMessage) Unmarshal(data []byte) error {
 // ============================== 0x8401 疲劳驾驶设置 ==============================
 
 type FatigueDriveSetMessage struct {
-	SeqNum       uint16
-	DayMaxDrive  uint16
-	DayMinRest   uint16
-	MaxDrive     uint16
-	MinRest      uint16
+	SeqNum      uint16
+	DayMaxDrive uint16
+	DayMinRest  uint16
+	MaxDrive    uint16
+	MinRest     uint16
 }
 
 func (m *FatigueDriveSetMessage) MsgID() uint16 { return MsgIDFatigueDriveSet }
@@ -880,13 +880,13 @@ func (m *VehicleControlMessage) Unmarshal(data []byte) error {
 // ============================== 0x8600 圆形区域设置 ==============================
 
 type CircularAreaSetMessage struct {
-	AreaID   uint32
-	Attr     uint16
-	CenterLat float64
-	CenterLon float64
-	Radius   uint32
-	StartTime string
-	EndTime   string
+	AreaID     uint32
+	Attr       uint16
+	CenterLat  float64
+	CenterLon  float64
+	Radius     uint32
+	StartTime  string
+	EndTime    string
 	SpeedLimit uint16
 }
 
@@ -955,14 +955,14 @@ func (m *CircularAreaSetMessage) Unmarshal(data []byte) error {
 // ============================== 0x8602 矩形区域设置 ==============================
 
 type RectAreaSetMessage struct {
-	AreaID    uint32
-	Attr      uint16
-	UpperLat  float64
-	UpperLon  float64
-	LowerLat  float64
-	LowerLon  float64
-	StartTime string
-	EndTime   string
+	AreaID     uint32
+	Attr       uint16
+	UpperLat   float64
+	UpperLon   float64
+	LowerLat   float64
+	LowerLon   float64
+	StartTime  string
+	EndTime    string
 	SpeedLimit uint16
 }
 
@@ -1036,10 +1036,10 @@ func (m *RectAreaSetMessage) Unmarshal(data []byte) error {
 // ============================== 0x0702 驾驶员身份 ==============================
 
 type DriverIDMessage struct {
-	DriverName   string
-	DriverID     string
-	Licence      string
-	CertifyOrg   string
+	DriverName string
+	DriverID   string
+	Licence    string
+	CertifyOrg string
 }
 
 func (m *DriverIDMessage) MsgID() uint16 { return MsgIDDriverID }
@@ -1119,9 +1119,9 @@ type CanDataMessage struct {
 }
 
 type CanItem struct {
-	CanTime  uint32
-	CanID    uint32
-	CanData  []byte
+	CanTime uint32
+	CanID   uint32
+	CanData []byte
 }
 
 func (m *CanDataMessage) MsgID() uint16 { return MsgIDCanData }
@@ -1175,14 +1175,14 @@ func (m *CanDataMessage) Unmarshal(data []byte) error {
 
 type TerminalPropQueryMessage struct{}
 
-func (m *TerminalPropQueryMessage) MsgID() uint16                  { return MsgIDTerminalPropQuery }
-func (m *TerminalPropQueryMessage) Marshal() ([]byte, error)       { return nil, nil }
-func (m *TerminalPropQueryMessage) Unmarshal(data []byte) error     { return nil }
+func (m *TerminalPropQueryMessage) MsgID() uint16               { return MsgIDTerminalPropQuery }
+func (m *TerminalPropQueryMessage) Marshal() ([]byte, error)    { return nil, nil }
+func (m *TerminalPropQueryMessage) Unmarshal(data []byte) error { return nil }
 
 // ============================== 0x8108 终端升级 ==============================
 
 type TerminalUpgradeMessage struct {
-	UpgradeType byte
+	UpgradeType  byte
 	Manufacturer string
 	Model        string
 	Version      string

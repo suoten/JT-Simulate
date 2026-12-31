@@ -1,7 +1,9 @@
 # JT-Simulate v1.3.0 发布说明（Releases 填写文案）
 
-> 标签（Tag）：`v1.3.0`　｜　标题（Release title）：`v1.3.0 · 国标对齐与安全加固 —— 76 项深度审计修复`
+> 标签（Tag）：`v1.3.0`　｜　标题（Release title）：`v1.3.0 · 国标对齐与安全加固 —— 76 项深度审计修复`  
 > 附件（Attach binaries）：上传 `release/` 目录下 5 个 zip 与对应 `.sha256` 校验文件
+
+
 
 ---
 
@@ -16,19 +18,19 @@
 
 ## 🔧 协议与国标对齐（14 项，最关键）
 
-| 修复 | 说明 |
-|---|---|
-| 808-2019 版本标识位 | Bit 14 (0x4000)，此前误用 Bit 15 |
-| 808-2019 手机号 | BCD[10]（20 位），头长 17 字节，此前整体错位 4 字节 |
-| 808-2019 注册报文 | 制造商 11B / 型号 30B / 终端 ID 30B，无牌车 VIN 支持 |
-| 808-2019 鉴权 | 补鉴权码长度字节 + IMEI(15B) + 软件版本(20B) |
-| 0x0200 报警位 | 紧急/超速/疲劳按表 18 标准映射（uint32） |
-| 消息 ID 常量表 | 0x8003=补传分包、0x8400=电话回拨、0x0900=透传等逐条校对 |
-| GB/T 32960 | 时间改 6 字节二进制（此前 2026 年错编为 2038）、登入/实时/位置/整车结构 100% 对齐国标 |
-| JT/T 809 | CRC-16/CCITT-FALSE (0xFFFF) + UTC 秒时间戳 + 版本检测重建 |
-| JT/T 1078 | 0x9101 补 ServerIP/TCP/UDP 端口、0x9102 补至 4 字节 |
-| 905/1045/1253 | 中文 GBK 编码、经纬度半球符号保留、长度溢出检查 |
-| Golden Vectors | 新增国标字节级对照测试（CRC 0x29B1 校验值、GBK 0xBEA9、二进制时间等） |
+| 修复             | 说明                                                     |
+| -------------- | ------------------------------------------------------ |
+| 808-2019 版本标识位 | Bit 14 (0x4000)，此前误用 Bit 15                            |
+| 808-2019 手机号   | BCD[10]（20 位），头长 17 字节，此前整体错位 4 字节                     |
+| 808-2019 注册报文  | 制造商 11B / 型号 30B / 终端 ID 30B，无牌车 VIN 支持                |
+| 808-2019 鉴权    | 补鉴权码长度字节 + IMEI(15B) + 软件版本(20B)                       |
+| 0x0200 报警位     | 紧急/超速/疲劳按表 18 标准映射（uint32）                             |
+| 消息 ID 常量表      | 0x8003=补传分包、0x8400=电话回拨、0x0900=透传等逐条校对                 |
+| GB/T 32960     | 时间改 6 字节二进制（此前 2026 年错编为 2038）、登入/实时/位置/整车结构 100% 对齐国标 |
+| JT/T 809       | CRC-16/CCITT-FALSE (0xFFFF) + UTC 秒时间戳 + 版本检测重建        |
+| JT/T 1078      | 0x9101 补 ServerIP/TCP/UDP 端口、0x9102 补至 4 字节            |
+| 905/1045/1253  | 中文 GBK 编码、经纬度半球符号保留、长度溢出检查                             |
+| Golden Vectors | 新增国标字节级对照测试（CRC 0x29B1 校验值、GBK 0xBEA9、二进制时间等）          |
 
 ## 🔒 安全加固（8 项）
 
@@ -60,13 +62,13 @@
 
 ## 📦 下载
 
-| 文件 | 平台 | 用法 |
-|---|---|---|
-| `jt-simulate-1.3.0-windows-amd64.zip` | Windows 10/11 x64 | 解压双击 `jt-simulate.exe`（桌面应用） |
-| `jt-simulate-1.3.0-linux-amd64.zip` | Linux x64 | `./jt-simulate serve -c configs/config.yaml` |
-| `jt-simulate-1.3.0-linux-arm64.zip` | Linux ARM64（飞腾/鲲鹏） | 同上 |
-| `jt-simulate-1.3.0-darwin-amd64.zip` | macOS Intel | 同上 |
-| `jt-simulate-1.3.0-darwin-arm64.zip` | macOS Apple Silicon | 同上 |
+| 文件                                    | 平台                  | 用法                                           |
+| ------------------------------------- | ------------------- | -------------------------------------------- |
+| `jt-simulate-1.3.0-windows-amd64.zip` | Windows 10/11 x64   | 解压双击 `jt-simulate.exe`（桌面应用）                 |
+| `jt-simulate-1.3.0-linux-amd64.zip`   | Linux x64           | `./jt-simulate serve -c configs/config.yaml` |
+| `jt-simulate-1.3.0-linux-arm64.zip`   | Linux ARM64（飞腾/鲲鹏）  | 同上                                           |
+| `jt-simulate-1.3.0-darwin-amd64.zip`  | macOS Intel         | 同上                                           |
+| `jt-simulate-1.3.0-darwin-arm64.zip`  | macOS Apple Silicon | 同上                                           |
 
 SHA256 校验见同名 `.sha256` 文件。服务模式启动后浏览器打开 `http://localhost:8095`。
 
@@ -76,4 +78,4 @@ SHA256 校验见同名 `.sha256` 文件。服务模式启动后浏览器打开 `
 - 服务模式请显式设置 `JT_SIMULATE_TOKEN`；未设置时每次启动生成随机令牌。
 - 设备仿真请选择 JT/T 808、JT/T 809 或 GB/T 32960；1078/905/1045/1253 当前支持编解码与合规检查，仿真层暂未开放（界面已明确提示）。
 
-**Full Changelog**: https://github.com/suoten/JT-Simulate/compare/v1.2.2...v1.3.0
+**Full Changelog**: <https://github.com/suoten/JT-Simulate/compare/v1.2.2...v1.3.0>

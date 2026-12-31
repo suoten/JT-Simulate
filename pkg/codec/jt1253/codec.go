@@ -3,22 +3,22 @@ package jt1253
 import (
 	"encoding/binary"
 
-	"github.com/suoten/jt-simulate/pkg/codec/charset"
 	"fmt"
+	"github.com/suoten/jt-simulate/pkg/codec/charset"
 )
 
 // EWaybillMessage 电子运单
 type EWaybillMessage struct {
-	VehicleColor  byte
-	VehiclePlate  string
-	WaybillID     string
-	HazardClass   byte
-	HazardName    string
-	Weight        uint32
-	Origin        string
-	Destination   string
-	LoadTime      string
-	UnloadTime    string
+	VehicleColor byte
+	VehiclePlate string
+	WaybillID    string
+	HazardClass  byte
+	HazardName   string
+	Weight       uint32
+	Origin       string
+	Destination  string
+	LoadTime     string
+	UnloadTime   string
 }
 
 func (m *EWaybillMessage) MsgID() uint16 { return MsgIDEWaybill }

@@ -69,13 +69,17 @@ function toast(msg,type){
     var t=document.createElement('div');
     t.className='toast toast-'+(type||'info');
     t.style.cssText='position:static;display:flex;align-items:flex-start;gap:8px;margin:0';
-    var iconTxt=type==='success'?'✓':type==='error'?'✕':'ℹ';
+    var iconTxt=type==='success'?'✓':type==='error'?'✕':type==='warning'?'⚠':'ℹ';
     var iconEl=document.createElement('span');iconEl.textContent=iconTxt;t.appendChild(iconEl);
     var msgEl=document.createElement('span');msgEl.textContent=String(msg);msgEl.style.wordBreak='break-all';t.appendChild(msgEl);
     wrap.appendChild(t);
     var stay=(type==='error')?6000:3000;
     setTimeout(function(){t.classList.add('hide');setTimeout(function(){t.remove();},300);},stay);
 }
+
+// T6：支持设备仿真的协议白名单（能力矩阵与 README 一致；
+// 1078/905/1045/1253 仅支持报文工坊编解码与合规检查，创建设备前提前提示）
+var SIMULATABLE_PROTOCOLS={'jt808':1,'jt809':1,'gbt32960':1};
 
 // EASE-08：Esc 关闭所有弹窗 + Enter 提交聚焦表单
 document.addEventListener('keydown',function(e){

@@ -33,18 +33,18 @@ const checksumLen = 2
 
 // 消息头
 type Header struct {
-	MsgLength    uint32 // 消息总长度（含头、体、校验码、终止符）
-	MsgSN        uint32 // 消息流水号
-	MsgID        uint16 // 消息ID（业务类型标识）
+	MsgLength       uint32 // 消息总长度（含头、体、校验码、终止符）
+	MsgSN           uint32 // 消息流水号
+	MsgID           uint16 // 消息ID（业务类型标识）
 	MsgGNSSCENTERID uint32 // 下级平台接入码/服务中心ID
-	Version      []byte // 协议版本号标识（3 字节）
-	MsgEncrypt   uint8  // 报文加密标识
-	EncryptKey   uint32 // 数据加密密钥
-	UTCTime      uint64 // 2019 版新增：发送消息时的系统 UTC 时间（8 字节）
-	VersionFlag  uint8  // 版本标识（内部使用：0=2011, 1=2019）
-	BodyLength   uint16 // 消息体长度（从 MsgLength 计算）
-	VehicleColor byte   // 车牌颜色（仅业务消息）
-	VehiclePlate string // 车牌号码（仅业务消息，21字节）
+	Version         []byte // 协议版本号标识（3 字节）
+	MsgEncrypt      uint8  // 报文加密标识
+	EncryptKey      uint32 // 数据加密密钥
+	UTCTime         uint64 // 2019 版新增：发送消息时的系统 UTC 时间（8 字节）
+	VersionFlag     uint8  // 版本标识（内部使用：0=2011, 1=2019）
+	BodyLength      uint16 // 消息体长度（从 MsgLength 计算）
+	VehicleColor    byte   // 车牌颜色（仅业务消息）
+	VehiclePlate    string // 车牌号码（仅业务消息，21字节）
 }
 
 // JT809Codec JT809编解码器
@@ -233,9 +233,9 @@ func (c *JT809Codec) Encode(h *Header, body []byte) ([]byte, error) {
 
 	// 添加首尾标记
 	result := make([]byte, 0, len(escaped)+2)
-	result = append(result, BeginFlag)  // 0x5B
+	result = append(result, BeginFlag) // 0x5B
 	result = append(result, escaped...)
-	result = append(result, EndFlag)    // 0x5D
+	result = append(result, EndFlag) // 0x5D
 
 	return result, nil
 }

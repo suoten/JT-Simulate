@@ -29,9 +29,9 @@ type Route struct {
 
 // Pos 沿轨迹定位结果
 type Pos struct {
-	Lat     float64 // 纬度
-	Lon     float64 // 经度
-	Dir     uint16  // 方向（0-359，正北顺时针）
+	Lat      float64 // 纬度
+	Lon      float64 // 经度
+	Dir      uint16  // 方向（0-359，正北顺时针）
 	SpeedKmh float64 // 轨迹推算/文件自带的速度；0 表示轨迹未提供速度（由回放引擎回退到配置速度）
 	Progress float64 // 沿全程进度 0-1
 }
@@ -197,7 +197,7 @@ func (r *Route) position(i int, frac float64) Pos {
 	}
 	pos.Progress = r.cumDist[i] / r.TotalDistM
 	if r.TotalDistM > 0 {
-		pos.Progress += (r.cumDist[i+1]-r.cumDist[i])/r.TotalDistM*frac
+		pos.Progress += (r.cumDist[i+1] - r.cumDist[i]) / r.TotalDistM * frac
 	}
 	if pos.Progress > 1 {
 		pos.Progress = 1

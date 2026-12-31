@@ -7,13 +7,13 @@ import (
 
 // GB/T 32960.3-2016 新能源汽车协议消息类型（命令标识）
 const (
-	MsgTypeVehicleLogin    byte = 0x01 // 车辆登入
-	MsgTypeRealtimeInfo    byte = 0x02 // 实时信息上报
-	MsgTypeVehicleLogout   byte = 0x03 // 车辆登出
-	MsgTypePlatformLogin   byte = 0x04 // 平台登入
-	MsgTypePlatformLogout  byte = 0x05 // 平台登出
-	MsgTypeCheckResp       byte = 0x06 // 校验应答（平台对终端的应答）
-	MsgTypeHeartbeat       byte = 0x07 // 心跳
+	MsgTypeVehicleLogin   byte = 0x01 // 车辆登入
+	MsgTypeRealtimeInfo   byte = 0x02 // 实时信息上报
+	MsgTypeVehicleLogout  byte = 0x03 // 车辆登出
+	MsgTypePlatformLogin  byte = 0x04 // 平台登入
+	MsgTypePlatformLogout byte = 0x05 // 平台登出
+	MsgTypeCheckResp      byte = 0x06 // 校验应答（平台对终端的应答）
+	MsgTypeHeartbeat      byte = 0x07 // 心跳
 )
 
 // 应答标志
@@ -31,12 +31,12 @@ const (
 
 // Header 32960 报文头
 type Header struct {
-	StartChar  byte   // 起始符（0x23，实际报文中为两字节 0x23 0x23）
-	CmdFlag    byte   // 命令标识
-	RespFlag   byte   // 应答标志
-	VIN        string // 车辆识别码 (17字节)
-	EncryptType byte  // 加密方式
-	BodyLen    uint16 // 数据长度
+	StartChar   byte   // 起始符（0x23，实际报文中为两字节 0x23 0x23）
+	CmdFlag     byte   // 命令标识
+	RespFlag    byte   // 应答标志
+	VIN         string // 车辆识别码 (17字节)
+	EncryptType byte   // 加密方式
+	BodyLen     uint16 // 数据长度
 }
 
 // Packet 32960 完整报文
@@ -201,8 +201,8 @@ type RealtimeInfoBody struct {
 }
 
 type DataItem struct {
-	Type   byte
-	Value  []byte
+	Type  byte
+	Value []byte
 }
 
 // MsgTypeString 消息类型名称

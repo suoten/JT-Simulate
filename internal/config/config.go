@@ -10,17 +10,17 @@ import (
 
 // Config 全局配置
 type Config struct {
-	Server   ServerConfig   `mapstructure:"server"`
-	Log      LogConfig      `mapstructure:"log"`
-	Storage  StorageConfig  `mapstructure:"storage"`
+	Server    ServerConfig    `mapstructure:"server"`
+	Log       LogConfig       `mapstructure:"log"`
+	Storage   StorageConfig   `mapstructure:"storage"`
 	Simulator SimulatorConfig `mapstructure:"simulator"`
-	Targets  []TargetConfig `mapstructure:"targets"`
+	Targets   []TargetConfig  `mapstructure:"targets"`
 }
 
 type ServerConfig struct {
 	Host     string `mapstructure:"host"`
 	Port     int    `mapstructure:"port"`
-	Mode     string `mapstructure:"mode"` // debug, release
+	Mode     string `mapstructure:"mode"`      // debug, release
 	CertFile string `mapstructure:"cert_file"` // TLS 证书文件路径（为空则使用 HTTP）
 	KeyFile  string `mapstructure:"key_file"`  // TLS 私钥文件路径
 }
@@ -38,10 +38,10 @@ type StorageConfig struct {
 }
 
 type SimulatorConfig struct {
-	DefaultProtocol string `mapstructure:"default_protocol"`
-	HeartbeatInterval int  `mapstructure:"heartbeat_interval"`
-	LocationInterval  int  `mapstructure:"location_interval"`
-	ReconnectInterval int  `mapstructure:"reconnect_interval"`
+	DefaultProtocol   string `mapstructure:"default_protocol"`
+	HeartbeatInterval int    `mapstructure:"heartbeat_interval"`
+	LocationInterval  int    `mapstructure:"location_interval"`
+	ReconnectInterval int    `mapstructure:"reconnect_interval"`
 }
 
 type TargetConfig struct {
@@ -73,7 +73,7 @@ func DefaultConfig() *Config {
 			Path: "data/devices.json",
 		},
 		Simulator: SimulatorConfig{
-			DefaultProtocol: "jt808",
+			DefaultProtocol:   "jt808",
 			HeartbeatInterval: 60,
 			LocationInterval:  30,
 			ReconnectInterval: 15,

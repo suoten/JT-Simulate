@@ -135,9 +135,9 @@ func (s *Simulator) sendRealtimeInfo() error {
 	// 整车电气参数按行车放电工况设置（见 PROTO-09）：
 	// 总电压 420.0V（国标因子 0.1V）；总电流 10500 ≈ 50.0A 放电（偏移量 -1000A）
 	vehData := &gbt32960.VehicleData{
-		Status:       0x01, // 行驶
-		ChargeStatus: 0x03, // 未充电（行车放电，与行驶状态自洽）
-		Mode:         0x01, // 纯电
+		Status:       0x01,                      // 行驶
+		ChargeStatus: 0x03,                      // 未充电（行车放电，与行驶状态自洽）
+		Mode:         0x01,                      // 纯电
 		Speed:        uint16(s.CurSpeed() * 10), // 单位 0.1km/h
 		TotalMileage: 100000,
 		Voltage:      4200,  // 420.0V

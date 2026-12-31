@@ -300,11 +300,60 @@ func (d *debouncedStorage) Clear() error {
 // noopStorage 空实现（不持久化）
 type noopStorage struct{}
 
-func (noopStorage) SaveDevices([]*base.DeviceConfig) error { return nil }
+func (noopStorage) SaveDevices([]*base.DeviceConfig) error     { return nil }
 func (noopStorage) LoadDevices() ([]*base.DeviceConfig, error) { return nil, nil }
-func (noopStorage) Clear() error { return nil }
+func (noopStorage) Clear() error                               { return nil }
 
 // NoopStorage 返回一个空操作的 Storage
 func NoopStorage() Storage {
 	return noopStorage{}
+}
+
+// MigrateLegacyDevices 老版本数据自动迁移（T4）：
+// 配置的存储文件不存在、且工作目录下存在旧版默认路径 data/devices.json 时，
+// 自动复制到新路径（保留旧文件不删除，迁移幂等可重试）。
+// 返回是否发生了迁移。适用于升级后 storage.path 指向新位置的场景。
+func MigrateLegacyDevices(targetPath string) (bool, error) {
+	if _, err := os.Stat(targetPath); err == nil {
+		return false, nil // 新路径已有数据，无需迁移
+	} else if !os.IsNotExist(err) {
+		return false, fmt.Errorf("检查存储路径失败: %w", err)
+	}
+
+	const legacyPath = "data/devices.json"
+	if _, err := os.Stat(legacyPath); err != nil {
+		return false, nil // 无旧数据
+	}
+
+	data, err := os.ReadFile(legacyPath)
+	if err != nil {
+		return false, fmt.Errorf("读取旧版设备数据失败: %w", err)
+	}
+	if err := os.MkdirAll(filepath.Dir(targetPath), 0755); err != nil {
+		return false, fmt.Errorf("创建存储目录失败: %w", err)
+	}
+
+	// 直接原子写目标路径（不经过 JSONStorage 以避免携带其内部状态）
+	tmpPath := targetPath + ".tmp"
+	f, err := os.OpenFile(tmpPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0644)
+	if err != nil {
+		return false, err
+	}
+	if _, err := f.Write(data); err != nil {
+		f.Close()
+		os.Remove(tmpPath)
+		return false, err
+	}
+	if err := f.Sync(); err != nil {
+		f.Close()
+		os.Remove(tmpPath)
+		return false, err
+	}
+	f.Close()
+	if err := os.Rename(tmpPath, targetPath); err != nil {
+		os.Remove(tmpPath)
+		return false, err
+	}
+	logger.Info("检测到旧版设备数据，已自动迁移", "from", legacyPath, "to", targetPath, "bytes", len(data))
+	return true, nil
 }

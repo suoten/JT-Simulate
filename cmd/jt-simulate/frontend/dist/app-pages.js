@@ -257,6 +257,8 @@ async function createDevice(){
     ['start_lat','start_lon'].forEach(function(k){var el=document.getElementById('f-'+k);if(el&&parseFloat(el.value))cfg[k]=parseFloat(el.value);});
     if(!cfg.phone){toast('请填写终端手机号','error');return;}
     if(cfg.vin&&!/^[A-HJ-NPR-Z0-9]{17}$/i.test(cfg.vin)){toast('VIN 必须为 17 位（不含 I/O/Q）','error');return;}
+    // T6：不支持设备仿真的协议提前提示（能力见 README 矩阵）
+    if(!SIMULATABLE_PROTOCOLS[cfg.protocol]){toast('「'+cfg.protocol+'」暂不支持设备仿真（仅报文工坊/合规检查可用），请选择 jt808 / jt809 / gbt32960','warning');return;}
     try{var r=await _fetch(API+'/devices',{method:'POST',headers:{'Content-Type':'application/json; charset=utf-8'},body:JSON.stringify(cfg)});var d=await r.json();if(d.success){toast('设备创建成功','success');loadDevices();}else toast('创建失败: '+(d.error||'未知错误'),'error');}catch(e){toast('请求失败: '+e.message,'error');}
 }
 async function loadDevices(){

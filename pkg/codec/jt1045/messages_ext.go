@@ -3,39 +3,39 @@ package jt1045
 import (
 	"encoding/binary"
 
-	"github.com/suoten/jt-simulate/pkg/codec/charset"
 	"fmt"
+	"github.com/suoten/jt-simulate/pkg/codec/charset"
 )
 
 // ==================== JT/T 1045-2018 完整消息ID ====================
 
 const (
-	MsgIDADASAlarm      uint16 = 0x0901 // ADAS报警
-	MsgIDADASAlarmResp  uint16 = 0x8901 // ADAS报警应答
-	MsgIDADASData       uint16 = 0x0902 // ADAS数据
-	MsgIDADASDataResp   uint16 = 0x8902 // ADAS数据应答
-	MsgIDDSMAlarm       uint16 = 0x1205 // DSM报警
-	MsgIDDSMAlarmResp   uint16 = 0x9205 // DSM报警应答
-	MsgIDDSMData        uint16 = 0x1207 // DSM数据
-	MsgIDDSMDataResp    uint16 = 0x9207 // DSM数据应答
-	MsgIDBSDAlarm       uint16 = 0x1209 // 盲区报警(BSD)
-	MsgIDBSDAlarmResp   uint16 = 0x9209 // 盲区报警应答
-	MsgIDBSDData        uint16 = 0x120A // 盲区数据
-	MsgIDTireAlarm      uint16 = 0x120B // 胎压报警
-	MsgIDTireAlarmResp  uint16 = 0x920B // 胎压报警应答
-	MsgIDTireData       uint16 = 0x120C // 胎压数据
-	MsgIDADASParam      uint16 = 0x8903 // ADAS参数设置
-	MsgIDADASParamResp  uint16 = 0x0903 // ADAS参数应答
-	MsgIDDSMParam       uint16 = 0x9206 // DSM参数设置
-	MsgIDDSMParamResp   uint16 = 0x1206 // DSM参数应答
-	MsgIDBSDParam       uint16 = 0x920A // BSD参数设置
-	MsgIDBSDParamResp   uint16 = 0x120D // BSD参数应答
-	MsgIDTireParam      uint16 = 0x920C // 胎压参数设置
-	MsgIDTireParamResp  uint16 = 0x120E // 胎压参数应答
-	MsgIDADASStatus     uint16 = 0x0904 // ADAS状态上报
-	MsgIDDSMStatus      uint16 = 0x1208 // DSM状态上报
-	MsgIDBSDStatus      uint16 = 0x120F // BSD状态上报
-	MsgIDTireStatus     uint16 = 0x1210 // 胎压状态上报
+	MsgIDADASAlarm     uint16 = 0x0901 // ADAS报警
+	MsgIDADASAlarmResp uint16 = 0x8901 // ADAS报警应答
+	MsgIDADASData      uint16 = 0x0902 // ADAS数据
+	MsgIDADASDataResp  uint16 = 0x8902 // ADAS数据应答
+	MsgIDDSMAlarm      uint16 = 0x1205 // DSM报警
+	MsgIDDSMAlarmResp  uint16 = 0x9205 // DSM报警应答
+	MsgIDDSMData       uint16 = 0x1207 // DSM数据
+	MsgIDDSMDataResp   uint16 = 0x9207 // DSM数据应答
+	MsgIDBSDAlarm      uint16 = 0x1209 // 盲区报警(BSD)
+	MsgIDBSDAlarmResp  uint16 = 0x9209 // 盲区报警应答
+	MsgIDBSDData       uint16 = 0x120A // 盲区数据
+	MsgIDTireAlarm     uint16 = 0x120B // 胎压报警
+	MsgIDTireAlarmResp uint16 = 0x920B // 胎压报警应答
+	MsgIDTireData      uint16 = 0x120C // 胎压数据
+	MsgIDADASParam     uint16 = 0x8903 // ADAS参数设置
+	MsgIDADASParamResp uint16 = 0x0903 // ADAS参数应答
+	MsgIDDSMParam      uint16 = 0x9206 // DSM参数设置
+	MsgIDDSMParamResp  uint16 = 0x1206 // DSM参数应答
+	MsgIDBSDParam      uint16 = 0x920A // BSD参数设置
+	MsgIDBSDParamResp  uint16 = 0x120D // BSD参数应答
+	MsgIDTireParam     uint16 = 0x920C // 胎压参数设置
+	MsgIDTireParamResp uint16 = 0x120E // 胎压参数应答
+	MsgIDADASStatus    uint16 = 0x0904 // ADAS状态上报
+	MsgIDDSMStatus     uint16 = 0x1208 // DSM状态上报
+	MsgIDBSDStatus     uint16 = 0x120F // BSD状态上报
+	MsgIDTireStatus    uint16 = 0x1210 // 胎压状态上报
 )
 
 // MsgInfo1045 1045消息信息

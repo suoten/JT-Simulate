@@ -96,7 +96,15 @@ type Hub struct {
 	closed  bool
 	// clientCount 原子客户端计数：0 客户端时广播走零分配快路径（PERF-01）
 	clientCount atomic.Int64
+	// droppedTotal 全局丢弃帧总数（T2 metrics：所有客户端累计）
+	droppedTotal atomic.Uint64
 }
+
+// ClientsCount 当前 WebSocket 监控客户端数（T2 metrics）
+func (h *Hub) ClientsCount() int64 { return h.clientCount.Load() }
+
+// DroppedTotal 因慢客户端队列积压丢弃的帧总数（T2 metrics）
+func (h *Hub) DroppedTotal() uint64 { return h.droppedTotal.Load() }
 
 // New 创建Hub
 func NewHub() *Hub {
@@ -236,6 +244,7 @@ func (h *Hub) BroadcastPrepared(msg *preparedMsg, phone string) {
 			select {
 			case <-c.send:
 				atomic.AddUint64(&c.dropped, 1)
+				h.droppedTotal.Add(1)
 			default:
 			}
 			select {

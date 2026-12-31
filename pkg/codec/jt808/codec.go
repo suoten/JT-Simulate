@@ -29,7 +29,7 @@ const (
 // 2019 版最小消息头长度：MsgID(2)+BodyAttr(2)+Version(1)+Phone(10)+Seq(2) = 17
 // 含分包信息为 21 字节
 const (
-	MinHeaderLen2019 = 17
+	MinHeaderLen2019     = 17
 	MinHeaderLen2019Pack = 21
 )
 

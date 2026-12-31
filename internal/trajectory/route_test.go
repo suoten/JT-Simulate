@@ -122,7 +122,7 @@ func TestPositionAtDist(t *testing.T) {
 func timedRoute() *Route {
 	pts := []Point{
 		{Lat: 39.90, Lon: 116.4, TimeSec: 0},
-		{Lat: 39.91, Lon: 116.4, TimeSec: 60},  // 1110m/60s ≈ 66.6 km/h
+		{Lat: 39.91, Lon: 116.4, TimeSec: 60},   // 1110m/60s ≈ 66.6 km/h
 		{Lat: 39.915, Lon: 116.4, TimeSec: 240}, // 555m/180s ≈ 11.1 km/h
 	}
 	r, err := NewRoute("时间线", "gpx", pts)

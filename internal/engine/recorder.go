@@ -11,7 +11,7 @@ import (
 // RecordedMessage 录制的消息
 type RecordedMessage struct {
 	Timestamp int64  `json:"timestamp"` // Unix毫秒
-	Direction string `json:"direction"`  // send, recv
+	Direction string `json:"direction"` // send, recv
 	Protocol  string `json:"protocol"`
 	Hex       string `json:"hex"`
 	MsgID     string `json:"msg_id"`

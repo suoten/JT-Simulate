@@ -23,6 +23,7 @@ import (
 	"github.com/suoten/jt-simulate/internal/config"
 	"github.com/suoten/jt-simulate/internal/engine"
 	"github.com/suoten/jt-simulate/internal/logger"
+	"github.com/suoten/jt-simulate/internal/metrics"
 	"github.com/suoten/jt-simulate/internal/workshop"
 )
 
@@ -78,8 +79,23 @@ func isAllowedOrigin(origin, reqHost string, isDesktop bool) bool {
 func NewServer(e *engine.Engine, w *workshop.Workshop) *Server {
 	hub := websocket.NewHub()
 	e.SetBroadcast(func(direction, phone, protocol, msgName, msgID string, raw []byte) {
+		// T2：按方向累计消息指标
+		switch direction {
+		case "up":
+			metrics.MessagesUp.Add(1)
+		case "down":
+			metrics.MessagesDown.Add(1)
+		}
 		hub.BroadcastMessage(direction, phone, protocol, msgName, msgID, raw)
 	})
+	// T2：注册瞬时 gauges（hub 与 engine 引用仅在 server 层同时可用）
+	metrics.SetGauges(
+		hub.ClientsCount,
+		hub.DroppedTotal,
+		func() int64 { return e.GetStats().TotalDevices },
+		func() int64 { return e.GetStats().OnlineDevices },
+		func() int64 { return e.GetStats().TotalMessages },
+	)
 	return &Server{
 		engine:   e,
 		workshop: w,
@@ -127,6 +143,11 @@ func (s *Server) StartWithTLS(host string, port int, mode string, frontendFS fs.
 			return
 		}
 		c.Next()
+		// T2：请求计数与错误计数
+		metrics.HTTPRequests.Add(1)
+		if c.Writer.Status() >= 400 {
+			metrics.HTTPErrors.Add(1)
+		}
 	})
 
 	// API 认证中间件（桌面模式跳过；服务模式必须认证）

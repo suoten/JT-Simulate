@@ -27,18 +27,18 @@ var AllMessages32960 = []MsgInfo32960{
 // ==================== 实时信息数据项类型 ====================
 
 const (
-	DataItemVehicle      byte = 0x01 // 整车数据
-	DataItemMotor        byte = 0x02 // 驱动电机数据
-	DataItemFuelCell     byte = 0x03 // 燃料电池数据
-	DataItemEngine       byte = 0x04 // 发动机数据
-	DataItemPosition     byte = 0x05 // 位置数据
-	DataItemExtreme      byte = 0x06 // 极值数据
-	DataItemAlarm        byte = 0x07 // 报警数据
-	DataItemBattery      byte = 0x08 // BMS电池数据
-	DataItemHVSystem     byte = 0x09 // 高压系统数据
-	DataItemBMSInfo      byte = 0x0A // BMS版本信息
-	DataItemIBattery     byte = 0x0B // 蓄电池数据
-	DataItemThermal      byte = 0x0C // 热管理数据
+	DataItemVehicle  byte = 0x01 // 整车数据
+	DataItemMotor    byte = 0x02 // 驱动电机数据
+	DataItemFuelCell byte = 0x03 // 燃料电池数据
+	DataItemEngine   byte = 0x04 // 发动机数据
+	DataItemPosition byte = 0x05 // 位置数据
+	DataItemExtreme  byte = 0x06 // 极值数据
+	DataItemAlarm    byte = 0x07 // 报警数据
+	DataItemBattery  byte = 0x08 // BMS电池数据
+	DataItemHVSystem byte = 0x09 // 高压系统数据
+	DataItemBMSInfo  byte = 0x0A // BMS版本信息
+	DataItemIBattery byte = 0x0B // 蓄电池数据
+	DataItemThermal  byte = 0x0C // 热管理数据
 )
 
 // VehicleData 整车数据
@@ -95,9 +95,9 @@ func EncodeVehicleData(d *VehicleData) []byte {
 // 此前多出的海拔/方向/速度 6 字节不属于国标 0x05 数据项，会导致后续
 // 数据项解析偏移全部错位，编码时已移除（见 PROTO-08）
 type PositionData struct {
-	LocStatus byte   // 定位状态：bit0=0 有效定位/1 无效定位；bit1=0 北纬/1 南纬；bit2=0 东经/1 西经
-	Lon       int32  // 经度(度*10^6，西经取绝对值并置 bit2)
-	Lat       int32  // 纬度(度*10^6，南纬取绝对值并置 bit1)
+	LocStatus byte  // 定位状态：bit0=0 有效定位/1 无效定位；bit1=0 北纬/1 南纬；bit2=0 东经/1 西经
+	Lon       int32 // 经度(度*10^6，西经取绝对值并置 bit2)
+	Lat       int32 // 纬度(度*10^6，南纬取绝对值并置 bit1)
 	// 以下字段不属于 GB/T 32960 位置数据项，仅为兼容保留（编码时忽略）
 	Altitude  uint16 // Deprecated
 	Direction uint16 // Deprecated
@@ -126,9 +126,9 @@ type AlarmData struct {
 }
 
 type SubsysAlarm struct {
-	SubsysID  byte   // 子系统编号
-	AlarmCode byte   // 故障代码
-	AlarmLevel byte   // 故障等级
+	SubsysID   byte // 子系统编号
+	AlarmCode  byte // 故障代码
+	AlarmLevel byte // 故障等级
 }
 
 // EncodeAlarmData 编码报警数据

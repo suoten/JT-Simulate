@@ -9,31 +9,31 @@ import (
 // ==================== JT/T 905-2014 完整消息ID ====================
 
 const (
-	MsgIDTaxiStatus      uint16 = 0x0B00 // 计价器状态
-	MsgIDTaxiOperate     uint16 = 0x0B01 // 运营数据上报
-	MsgIDTaxiDispatch    uint16 = 0x8B02 // 调度信息
-	MsgIDTaxiPrice       uint16 = 0x8B03 // 计价信息
-	MsgIDTaxiAd          uint16 = 0x8B04 // 广告信息
+	MsgIDTaxiStatus   uint16 = 0x0B00 // 计价器状态
+	MsgIDTaxiOperate  uint16 = 0x0B01 // 运营数据上报
+	MsgIDTaxiDispatch uint16 = 0x8B02 // 调度信息
+	MsgIDTaxiPrice    uint16 = 0x8B03 // 计价信息
+	MsgIDTaxiAd       uint16 = 0x8B04 // 广告信息
 	// 扩展消息
-	MsgIDTaxiLogin       uint16 = 0x0B05 // 出租车签到
-	MsgIDTaxiLoginResp   uint16 = 0x8B05 // 签到应答
-	MsgIDTaxiLogout      uint16 = 0x0B06 // 出租车签退
-	MsgIDTaxiLogoutResp  uint16 = 0x8B06 // 签退应答
-	MsgIDTaxiShift       uint16 = 0x0B07 // 交接班
-	MsgIDTaxiShiftResp   uint16 = 0x8B07 // 交接班应答
-	MsgIDTaxiEval        uint16 = 0x0B08 // 服务评价
-	MsgIDTaxiEvalResp    uint16 = 0x8B08 // 服务评价应答
-	MsgIDTaxiAlarm       uint16 = 0x0B09 // 出租车报警
-	MsgIDTaxiAlarmResp   uint16 = 0x8B09 // 报警应答
-	MsgIDTaxiPhone       uint16 = 0x8B0A // 电话回拨
-	MsgIDTaxiSMS         uint16 = 0x8B0B // 短信下发
-	MsgIDTaxiSMSResp     uint16 = 0x0B0B // 短信应答
-	MsgIDTaxiInfoPush    uint16 = 0x8B0C // 信息推送
-	MsgIDTaxiNavInfo     uint16 = 0x8B0D // 导航信息
-	MsgIDTaxiOrder       uint16 = 0x0B0C // 网约车订单
-	MsgIDTaxiOrderResp   uint16 = 0x8B0E // 订单下发
-	MsgIDTaxiPay         uint16 = 0x0B0D // 支付上报
-	MsgIDTaxiPayResp     uint16 = 0x8B0F // 支付应答
+	MsgIDTaxiLogin      uint16 = 0x0B05 // 出租车签到
+	MsgIDTaxiLoginResp  uint16 = 0x8B05 // 签到应答
+	MsgIDTaxiLogout     uint16 = 0x0B06 // 出租车签退
+	MsgIDTaxiLogoutResp uint16 = 0x8B06 // 签退应答
+	MsgIDTaxiShift      uint16 = 0x0B07 // 交接班
+	MsgIDTaxiShiftResp  uint16 = 0x8B07 // 交接班应答
+	MsgIDTaxiEval       uint16 = 0x0B08 // 服务评价
+	MsgIDTaxiEvalResp   uint16 = 0x8B08 // 服务评价应答
+	MsgIDTaxiAlarm      uint16 = 0x0B09 // 出租车报警
+	MsgIDTaxiAlarmResp  uint16 = 0x8B09 // 报警应答
+	MsgIDTaxiPhone      uint16 = 0x8B0A // 电话回拨
+	MsgIDTaxiSMS        uint16 = 0x8B0B // 短信下发
+	MsgIDTaxiSMSResp    uint16 = 0x0B0B // 短信应答
+	MsgIDTaxiInfoPush   uint16 = 0x8B0C // 信息推送
+	MsgIDTaxiNavInfo    uint16 = 0x8B0D // 导航信息
+	MsgIDTaxiOrder      uint16 = 0x0B0C // 网约车订单
+	MsgIDTaxiOrderResp  uint16 = 0x8B0E // 订单下发
+	MsgIDTaxiPay        uint16 = 0x0B0D // 支付上报
+	MsgIDTaxiPayResp    uint16 = 0x8B0F // 支付应答
 )
 
 // MsgInfo905 905消息信息
@@ -138,10 +138,10 @@ func (m *TaxiStatusMessage) Unmarshal(data []byte) error {
 
 // TaxiDispatchMessage 0x8B02 调度信息
 type TaxiDispatchMessage struct {
-	DispatchType byte   // 0=普通调度 1=电招
-	Content      string // 调度内容
+	DispatchType   byte   // 0=普通调度 1=电招
+	Content        string // 调度内容
 	PassengerPhone string // 乘客电话
-	PickupAddr    string // 上车地点
+	PickupAddr     string // 上车地点
 }
 
 func (m *TaxiDispatchMessage) MsgID() uint16 { return MsgIDTaxiDispatch }
@@ -167,27 +167,44 @@ func (m *TaxiDispatchMessage) Unmarshal(data []byte) error {
 	}
 	m.DispatchType = data[0]
 	offset := 1
-	if offset >= len(data) { return nil }
-	cl := int(data[offset]); offset++
-	if offset+cl > len(data) { return nil }
-	m.Content = string(data[offset:offset+cl]); offset += cl
-	if offset >= len(data) { return nil }
-	pl := int(data[offset]); offset++
-	if offset+pl > len(data) { return nil }
-	m.PassengerPhone = string(data[offset:offset+pl]); offset += pl
-	if offset >= len(data) { return nil }
-	al := int(data[offset]); offset++
-	if offset+al > len(data) { return nil }
-	m.PickupAddr = string(data[offset:offset+al])
+	if offset >= len(data) {
+		return nil
+	}
+	cl := int(data[offset])
+	offset++
+	if offset+cl > len(data) {
+		return nil
+	}
+	m.Content = string(data[offset : offset+cl])
+	offset += cl
+	if offset >= len(data) {
+		return nil
+	}
+	pl := int(data[offset])
+	offset++
+	if offset+pl > len(data) {
+		return nil
+	}
+	m.PassengerPhone = string(data[offset : offset+pl])
+	offset += pl
+	if offset >= len(data) {
+		return nil
+	}
+	al := int(data[offset])
+	offset++
+	if offset+al > len(data) {
+		return nil
+	}
+	m.PickupAddr = string(data[offset : offset+al])
 	return nil
 }
 
 // TaxiPriceMessage 0x8B03 计价信息
 type TaxiPriceMessage struct {
-	StartTime    string // 计价开始时间
-	UnitPrice    uint16 // 起步价(分)
-	UnitDistance  uint16 // 起步距离(百米)
-	PerKmPrice   uint16 // 每公里单价(分)
+	StartTime      string // 计价开始时间
+	UnitPrice      uint16 // 起步价(分)
+	UnitDistance   uint16 // 起步距离(百米)
+	PerKmPrice     uint16 // 每公里单价(分)
 	NightSurcharge uint16 // 夜间附加费(分)
 }
 
