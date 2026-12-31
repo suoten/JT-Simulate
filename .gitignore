@@ -45,3 +45,7 @@ release/
 # ZCode 会话配置
 .zcode/
 .workbuddy/
+
+# F1 前端工程
+node_modules/
+cmd/jt-simulate/frontend/node_modules/
