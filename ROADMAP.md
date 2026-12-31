@@ -111,7 +111,7 @@ v1.3.0 对深度审计报告中的 76 项问题（协议国标偏差 14、安全
 
 ### P1 —— 中期（1-2 月），对应 v1.4.0 / v1.5.0
 
-#### F1. 前端迁移 Vite + TypeScript（对应 D1，最大单项投入）🟨
+#### F1. 前端迁移 Vite + TypeScript（对应 D1，最大单项投入）🟨 第一阶段 ✅（Vite7+TS5 工程落地：legacy 经 public 零变换接入（行为不变）、TS core 层与 openapi 契约对齐挂载 JTCore、CI 前端构建必过；第二阶段将 app-core 迁 TS、第三阶段逐页迁移+Vitest/Playwright）
 - **目标**：前端可构建、可类型检查、可测试；dist 产物保持现部署方式不变
 - **任务**：
   1. 建 Vite 工程，TS 渐进迁移（先 core 后 pages）
