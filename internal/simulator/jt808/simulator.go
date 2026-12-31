@@ -24,6 +24,9 @@ type Simulator struct {
 	// 0x0200 由轨迹回放引擎按其自身间隔发送（心跳不受影响）。
 	// 挂在 Simulator 结构体上而非连接上，断线重连后依然生效。
 	playbackActive atomic.Bool
+
+	// encrypted F3 国密扩展：EncryptKey 配置成功后置位，消息体启用 SM4 加密
+	encrypted bool
 }
 
 // SetPlaybackMode 开启/关闭轨迹回放接管模式
@@ -42,7 +45,25 @@ func New(cfg *base.DeviceConfig) *Simulator {
 	s.SetOnRawRecv(s.handlePlatformMessage)
 	// 设置帧分割器：接收循环用它做 TCP 粘包/半包重组，只把完整帧交给 handlePlatformMessage
 	s.SetFrameSplitter(splitFrames808)
+
+	// F3 国密扩展：配置了 SM4 密钥则启用上行消息体加密（hex 32 字符 = 16 字节）
+	if cfg.EncryptKey != "" {
+		if err := s.codec.SetSM4KeyHex(cfg.EncryptKey); err != nil {
+			logger.Warn("SM4 密钥配置失败，本次会话不加密", "phone", cfg.Phone, "error", err)
+		} else {
+			s.encrypted = true
+		}
+	}
 	return s
+}
+
+// encodeSecured 按加密配置编码消息：启用 SM4 时对上行消息设置加密标识（F3）。
+// 下行消息（应答平台）也一并加密——密钥为预共享，平台侧可解。
+func (s *Simulator) encodeSecured(header *types.MessageHeader, body types.MessageBody) ([]byte, error) {
+	if s.encrypted && header.EncryptMethod == jt808.EncryptMethodNone {
+		header.EncryptMethod = jt808.EncryptMethodSM4
+	}
+	return s.codec.Encode(header, body)
 }
 
 // splitFrames808 按 0x7E 分隔符从累计缓冲中提取完整帧（含首尾分隔符），
@@ -314,7 +335,7 @@ func (s *Simulator) autoRespond(msg *types.Message) {
 
 // sendResp 发送应答消息
 func (s *Simulator) sendResp(header *types.MessageHeader, body types.MessageBody) {
-	data, err := s.codec.Encode(header, body)
+	data, err := s.encodeSecured(header, body)
 	if err != nil {
 		logger.Error("编码应答失败", "phone", s.Config().Phone, "error", err)
 		return
@@ -346,7 +367,7 @@ func (s *Simulator) sendRegister() error {
 		VIN:           cfg.VIN, // 无牌车（PlateColor=0）时写入 17 字节 VIN（PROTO-03）
 	}
 
-	data, err := s.codec.Encode(header, body)
+	data, err := s.encodeSecured(header, body)
 	if err != nil {
 		return err
 	}
@@ -377,7 +398,7 @@ func (s *Simulator) sendAuth() error {
 		IMEI:     cfg.IMEI,
 	}
 
-	data, err := s.codec.Encode(header, body)
+	data, err := s.encodeSecured(header, body)
 	if err != nil {
 		return err
 	}
@@ -403,7 +424,7 @@ func (s *Simulator) sendHeartbeat() error {
 
 	body := &jt808.HeartbeatMessage{}
 
-	data, err := s.codec.Encode(header, body)
+	data, err := s.encodeSecured(header, body)
 	if err != nil {
 		return err
 	}
@@ -442,7 +463,7 @@ func (s *Simulator) sendLocation() error {
 		Time:       now.Format("060102150405"),
 	}
 
-	data, err := s.codec.Encode(header, body)
+	data, err := s.encodeSecured(header, body)
 	if err != nil {
 		return err
 	}
@@ -472,7 +493,7 @@ func (s *Simulator) SendLocation(lat, lon float64, speed, direction uint16) erro
 		Time:       now.Format("060102150405"),
 	}
 
-	data, err := s.codec.Encode(header, body)
+	data, err := s.encodeSecured(header, body)
 	if err != nil {
 		return err
 	}
@@ -522,7 +543,7 @@ func (s *Simulator) SendAlarm(alarmFlag uint32) error {
 		Time:       now.Format("060102150405"),
 	}
 
-	data, err := s.codec.Encode(header, body)
+	data, err := s.encodeSecured(header, body)
 	if err != nil {
 		return err
 	}
@@ -540,7 +561,7 @@ func (s *Simulator) EncodeMessage(msgID uint16, body types.MessageBody) ([]byte,
 		Version2019: true,
 		ProtocolVer: 1,
 	}
-	return s.codec.Encode(header, body)
+	return s.encodeSecured(header, body)
 }
 
 // Codec 获取编解码器

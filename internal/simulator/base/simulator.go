@@ -48,6 +48,9 @@ type DeviceConfig struct {
 	PlateColor byte   `json:"plate_color"`
 	TargetAddr string `json:"target_addr"`
 	AuthCode   string `json:"auth_code"`
+	// EncryptKey SM4 加密密钥（hex，32 个字符 = 16 字节）。
+	// 配置后 jt808 上行消息体启用 SM4-ECB 加密（F3 国密扩展，加密标识 0b011）
+	EncryptKey string `json:"encrypt_key,omitempty"`
 	VIN        string `json:"vin"`   // 车辆识别码（GB/T 32960 等协议使用，17位）
 	ICCID      string `json:"iccid"` // SIM 卡 ICCID（GB/T 32960 登入使用）
 

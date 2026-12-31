@@ -86,6 +86,11 @@ func NewWithStorage(path string) *Engine {
 		path = "data/devices.json"
 	}
 	s := storage.New(path)
+	return NewWithStore(s)
+}
+
+// NewWithStore 使用指定存储实例创建引擎（F2：JSON/SQLite 后端可切换）
+func NewWithStore(s storage.Storage) *Engine {
 	rootCtx, rootCancel := context.WithCancel(context.Background())
 	return &Engine{
 		devices:    make(map[string]*DeviceInfo),

@@ -1,0 +1,365 @@
+openapi: 3.0.3
+info:
+  title: JT-Simulate API
+  description: |
+    部标协议仿真平台 HTTP API。支持 JT/T 808（2011/2013/2019，含 SM4 国密扩展）、
+    GB/T 32960、JT/T 809 等协议的设备仿真、合规检查、报文工坊、场景模拟与压力测试。
+
+    认证方式：请求头 `Authorization: Bearer <token>`（桌面模式与本机访问自动豁免）。
+  version: 1.3.0
+servers:
+  - url: http://127.0.0.1:8095
+    description: 默认本机服务
+tags:
+  - name: system
+    description: 健康检查、统计与可观测性
+  - name: devices
+    description: 设备生命周期管理
+  - name: mock
+    description: 内置本地演示平台（30 秒体验闭环）
+  - name: scenario
+    description: 场景模拟
+  - name: stress
+    description: 压力测试
+  - name: checker
+    description: 合规检查与 Fuzz
+  - name: workshop
+    description: 报文工坊
+  - name: knowledge
+    description: 协议知识库
+security:
+  - bearerAuth: []
+paths:
+  /api/v1/health:
+    get:
+      tags: [system]
+      summary: 健康检查（免认证）
+      security: []
+      responses:
+        '200':
+          description: 服务状态
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: ok }
+  /api/v1/stats:
+    get:
+      tags: [system]
+      summary: 引擎统计（设备数、在线数、消息收发计数）
+      responses:
+        '200': { description: 统计数据 }
+  /api/v1/metrics:
+    get:
+      tags: [system]
+      summary: Prometheus 文本格式指标（T2）
+      description: 返回 text/plain 的 Prometheus 指标：设备总数/在线数、上下行消息、WS 客户端、慢客户端丢弃帧、HTTP 请求/错误等。
+      responses:
+        '200':
+          description: Prometheus 文本格式
+          content:
+            text/plain:
+              schema: { type: string }
+  /api/v1/devices:
+    get:
+      tags: [devices]
+      summary: 设备列表（全字段，按 ID 排序）
+      responses:
+        '200': { description: 设备数组 }
+    post:
+      tags: [devices]
+      summary: 创建设备
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DeviceConfig'
+      responses:
+        '200': { description: 创建成功 }
+        '400': { description: 参数校验失败（phone 必填；encrypt_key 须为 32 位 hex） }
+        '409': { description: 设备已存在 }
+  /api/v1/devices/{id}:
+    get:
+      tags: [devices]
+      summary: 设备详情
+      parameters: [{ $ref: '#/components/parameters/DeviceID' }]
+      responses:
+        '200': { description: 设备详情 }
+        '404': { description: 设备不存在 }
+    put:
+      tags: [devices]
+      summary: 更新设备（停止状态下生效）
+      parameters: [{ $ref: '#/components/parameters/DeviceID' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DeviceConfig'
+      responses:
+        '200': { description: 更新成功 }
+        '409': { description: 设备运行中，须先停止 }
+    delete:
+      tags: [devices]
+      summary: 删除设备
+      parameters: [{ $ref: '#/components/parameters/DeviceID' }]
+      responses:
+        '200': { description: 删除成功 }
+  /api/v1/devices/{id}/start:
+    post:
+      tags: [devices]
+      summary: 启动设备（连接目标平台，注册→鉴权→心跳→位置上报）
+      parameters: [{ $ref: '#/components/parameters/DeviceID' }]
+      responses:
+        '200': { description: 启动成功 }
+        '502': { description: 无法连接目标平台 }
+  /api/v1/devices/{id}/stop:
+    post:
+      tags: [devices]
+      summary: 停止设备
+      parameters: [{ $ref: '#/components/parameters/DeviceID' }]
+      responses:
+        '200': { description: 停止成功 }
+  /api/v1/devices/batch/start:
+    post:
+      tags: [devices]
+      summary: 批量启动
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                ids: { type: array, items: { type: string } }
+      responses:
+        '200': { description: 各设备启动结果 }
+  /api/v1/devices/batch/stop:
+    post:
+      tags: [devices]
+      summary: 批量停止
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                ids: { type: array, items: { type: string } }
+      responses:
+        '200': { description: 各设备停止结果 }
+  /api/v1/devices/batch/delete:
+    post:
+      tags: [devices]
+      summary: 批量删除
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                ids: { type: array, items: { type: string } }
+      responses:
+        '200': { description: 各设备删除结果 }
+  /api/v1/mock/start:
+    post:
+      tags: [mock]
+      summary: 启动内置本地演示平台
+      description: |
+        本机 TCP 监听，同时服务 JT/T 808 与 GB/T 32960，自动应答注册/鉴权/心跳/位置。
+        可选 `sm4_key`（hex 32 字符）启用国密扩展：加密上行自动解密、应答同步加密。
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                port: { type: integer, default: 7611 }
+                sm4_key: { type: string, example: '0123456789abcdeffedcba9876543210' }
+      responses:
+        '200': { description: 已启动，返回实际端口 }
+        '500': { description: 端口监听失败 }
+  /api/v1/mock/stop:
+    post:
+      tags: [mock]
+      summary: 停止演示平台
+      responses:
+        '200': { description: 已停止 }
+  /api/v1/mock/status:
+    get:
+      tags: [mock]
+      summary: 演示平台状态（运行/端口/连接数）
+      responses:
+        '200': { description: 状态信息 }
+  /api/v1/scenario/run:
+    post:
+      tags: [scenario]
+      summary: 运行场景（真实发包）
+      responses:
+        '200': { description: 已开始 }
+        '400': { description: 参数错误 }
+        '409': { description: 已有场景在运行 }
+  /api/v1/scenario/status:
+    get:
+      tags: [scenario]
+      summary: 场景运行状态（步骤进度、报文计数）
+      responses:
+        '200': { description: 状态信息 }
+  /api/v1/scenario/stop:
+    post:
+      tags: [scenario]
+      summary: 停止场景
+      responses:
+        '200': { description: 已停止 }
+  /api/v1/stress/run:
+    post:
+      tags: [stress]
+      summary: 启动压测（可取消爬坡、并发停止）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                device_count: { type: integer, example: 1000 }
+                duration: { type: integer, description: 秒 }
+                ramp: { type: integer, description: 爬坡秒数 }
+                target_addr: { type: string, example: '127.0.0.1:7611' }
+                protocol: { type: string, example: jt808 }
+                interval: { type: integer, description: 位置上报间隔（秒） }
+      responses:
+        '200': { description: 已启动 }
+        '400': { description: 目标地址校验失败 }
+  /api/v1/stress/stop:
+    post:
+      tags: [stress]
+      summary: 停止压测（并发取消，等待 goroutine 退出）
+      responses:
+        '200': { description: 已停止 }
+  /api/v1/stress/status:
+    get:
+      tags: [stress]
+      summary: 压测状态与实时指标
+      responses:
+        '200': { description: 状态信息 }
+  /api/v1/check/compliance:
+    post:
+      tags: [checker]
+      summary: 报文合规检查
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                protocol: { type: string, example: jt808 }
+                hex: { type: string, description: 报文 hex（可含空格/0x 前缀） }
+      responses:
+        '200': { description: 检查结果 }
+  /api/v1/check/fuzz:
+    post:
+      tags: [checker]
+      summary: Fuzz 健壮性测试（合法 hex 生成，含 panic recover）
+      responses:
+        '200': { description: Fuzz 结果 }
+  /api/v1/workshop/decode:
+    post:
+      tags: [workshop]
+      summary: 报文解码（协议感知）
+      responses:
+        '200': { description: 解码结果 }
+  /api/v1/workshop/encode:
+    post:
+      tags: [workshop]
+      summary: 报文编码
+      responses:
+        '200': { description: 编码结果 }
+  /api/v1/targets:
+    get:
+      tags: [system]
+      summary: config.yaml 配置的常用目标平台地址（前端下拉数据源）
+      security: []
+      responses:
+        '200': { description: 目标地址列表 }
+  /api/v1/knowledge/protocols:
+    get:
+      tags: [knowledge]
+      summary: 协议知识库列表
+      responses:
+        '200': { description: 协议列表 }
+  /api/v1/knowledge/protocols/{name}:
+    get:
+      tags: [knowledge]
+      summary: 协议知识库详情
+      parameters:
+        - name: name
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200': { description: 协议详情 }
+        '404': { description: 未知协议 }
+  /api/v1/ws/monitor:
+    get:
+      tags: [system]
+      summary: 实时报文监控 WebSocket
+      description: |
+        握手支持 `?token=<token>` 与 `?device=<id>` 过滤；二进制帧为预序列化 JSON 广播
+        （方向/手机号/协议/消息名/消息ID/hex）。客户端发送队列 256，满时丢最旧帧并计数。
+      responses:
+        '101': { description: 升级为 WebSocket }
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: 'Authorization: Bearer <token>；桌面模式/本机访问自动豁免'
+  parameters:
+    DeviceID:
+      name: id
+      in: path
+      required: true
+      schema: { type: string }
+  schemas:
+    DeviceConfig:
+      type: object
+      required: [phone]
+      properties:
+        id:
+          type: string
+          description: 留空自动用手机号
+        protocol:
+          type: string
+          description: 'jt808 / jt809 / gbt32960 可仿真；1078/905/1045/1253 仅解析检查'
+          enum: [jt808, jt809, gbt32960, jt1078, jt905, jt1045, jt1253]
+        phone:
+          type: string
+          description: 终端手机号（纯数字，2019 版 BCD[10]）
+        plate:
+          type: string
+          example: 京A12345
+        plate_color: { type: integer }
+        target_addr:
+          type: string
+          description: 目标平台 host:port
+        auth_code:
+          type: string
+        encrypt_key:
+          type: string
+          description: |
+            可选 SM4 密钥（hex 32 字符 = 16 字节，F3 国密扩展）。
+            配置后上行消息体 SM4-ECB 加密，加密标识置 0b011。
+        vin:
+          type: string
+          description: 17 位车架号（GB/T 32960）
+        iccid:
+          type: string
+        province_id: { type: integer }
+        city_id: { type: integer }
+        manufacturer: { type: string }
+        terminal_model: { type: string }
+        terminal_id: { type: string }
+        location_interval: { type: integer, description: 位置上报间隔（秒） }
+        heartbeat_interval: { type: integer, description: 心跳间隔（秒） }

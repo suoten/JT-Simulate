@@ -120,23 +120,24 @@ v1.3.0 对深度审计报告中的 76 项问题（协议国标偏差 14、安全
   4. CI 增加 `npm run build` + 类型检查
 - **验收**：`go build` 嵌入的 dist 由 Vite 产出；Playwright 冒烟在 CI 绿灯
 
-#### F2. SQLite 存储后端（对应 A2）
+#### F2. SQLite 存储后端（对应 A2）✅（v1.3.x：modernc.org/sqlite 免 CGO，storage.type=sqlite 生效；devices 表全量同步语义与 JSON 一致，WAL+单连接，单测覆盖往返/持久化/工厂分发；会话状态表与 10 万条位置基准、JSON↔SQLite 导出工具待后续）
 - **目标**：config 中 `storage.type: sqlite` 真正生效，JSON 降级为导出/导入格式
 - **任务**： modernc.org/sqlite（免 CGO，交叉编译友好）；设备表 + 会话状态表；启动迁移逻辑；万级设备加载基准测试（目标 < 2s）
 - **验收**：10 万条位置记录写入/查询基准达标；JSON ↔ SQLite 双向导出导入工具
 
-#### F3. JT/T 808.2 国密加密链路（对应 P1，走向真实交付的关键）
-- **目标**：支持 808.2 SMBMS 加密传输协商与 SM4 加密报文
-- **任务**：国密算法库选型（tjfoc/gmsm）；808.2 安全接入网关协商流程；终端侧加密仿真；演示平台同步支持
-- **验收**：加密链路下完成注册→鉴权→位置上报闭环，抓包验证密文
+#### F3. 808 国密 SM4 加密链路（对应 P1）✅（v1.3.x 最小闭环）🟨 后续扩展
+- **重要勘误**：经核查不存在「JT/T 808.2-2019」标准；JT/T 808-2019 的加密位（bit12~10）只定义 RSA（bit10=1），其余为保留位。本实现按业界通行约定提供**私有国密扩展**：加密标识 0b011 = SM4（沿用 808-2011 时代三位约定），SM4-ECB + PKCS7，预共享密钥
+- **已完成**：pkg/codec/jt808/crypto.go（GB/T 32907-2016 标准向量测试）；DeviceConfig.encrypt_key；仿真器上行加密（encodeSecured）；演示平台识别加密并同步加密应答；e2e 双向加密闭环（TestJT808SM4ClosedLoop）；API/metrics/文档同步
+- **待做**：0x8900/0x0900 透传密钥分发流程、密钥轮换、SM3 完整性校验、SM2 证书协商、抓包比对真实国密网关
+- **验收**：加密链路下完成注册→鉴权→位置上报闭环 ✅（e2e 覆盖）
 
-#### F4. OpenAPI 文档（对应 E3）
+#### F4. OpenAPI 文档（对应 E3）✅（v1.3.x：手写 openapi.yaml 随二进制 embed，/api/v1/openapi.yaml + /api/docs Swagger UI（CDN），免认证只读；前端类型自动生成待 F1 配合）🟨
 - **任务**：swaggo 注解全量覆盖 /api/v1；`/docs` Swagger UI；CI 校验注解完整
 - **验收**：前端 API client 类型从 OpenAPI schema 生成（与 F1 呼应）
 
-#### F5. CI e2e 闭环（对应 E4）✅（internal/e2e：808/32960 双协议 HTTP 全链路 + metrics 断言）
+#### F5. CI e2e 闭环（对应 E4）✅（internal/e2e：808/32960 双协议 HTTP 全链路 + metrics 断言；CI 显式 e2e 必过步骤已加）
 - **任务**：GitHub Actions 启动 mockserver → 建设备 → 断言上线/报文/停止全流程（Go 写 e2e harness，不依赖外部平台）
-- **验收**：e2e job 进入必过门槛
+- **验收**：e2e job 进入必过门槛 ✅
 
 ### P2 —— 远期（3-6 月），v2.0 愿景
 

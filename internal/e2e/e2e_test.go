@@ -105,7 +105,12 @@ func (e *e2eEnv) deviceState(t *testing.T, id string) string {
 // runProtocolFlow 通用闭环：启动演示平台 → 建设备 → 启动 → 上线 → 报文交互 → 清理
 func (e *e2eEnv) runProtocolFlow(t *testing.T, protocol, phone string, extra map[string]interface{}) {
 	// 1. 通过 API 启动内置演示平台（默认端口占用时自动退化随机端口）
-	out := e.call(t, "POST", "/api/v1/mock/start", map[string]interface{}{})
+	// F3：设备配置了 SM4 密钥时，演示平台用同一预共享密钥启动（双向加密闭环）
+	mockCfg := map[string]interface{}{}
+	if k, ok := extra["encrypt_key"].(string); ok && k != "" {
+		mockCfg["sm4_key"] = k
+	}
+	out := e.call(t, "POST", "/api/v1/mock/start", mockCfg)
 	if ok, _ := out["success"].(bool); !ok {
 		t.Fatalf("启动演示平台失败: %v", out)
 	}
@@ -180,6 +185,14 @@ func (e *e2eEnv) runProtocolFlow(t *testing.T, protocol, phone string, extra map
 // TestJT808ClosedLoop JT/T 808 全链路：注册→鉴权→心跳→位置上报→平台应答
 func TestJT808ClosedLoop(t *testing.T) {
 	newEnv(t).runProtocolFlow(t, "jt808", "013800002012", nil)
+}
+
+// TestJT808SM4ClosedLoop F3 国密扩展闭环：预共享 SM4 密钥，
+// 注册/鉴权/心跳/位置上行加密，平台应答加密，终端解密——双向全链路
+func TestJT808SM4ClosedLoop(t *testing.T) {
+	newEnv(t).runProtocolFlow(t, "jt808", "013800002013", map[string]interface{}{
+		"encrypt_key": "0123456789abcdeffedcba9876543210",
+	})
 }
 
 // TestGBT32960ClosedLoop GB/T 32960 全链路：车辆登入→实时上报→登出

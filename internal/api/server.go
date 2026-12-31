@@ -183,6 +183,10 @@ func (s *Server) StartWithTLS(host string, port int, mode string, frontendFS fs.
 	s.handler = h
 	h.RegisterRoutes(r)
 
+	// F4：OpenAPI 文档与 Swagger UI（免认证只读）
+	r.GET("/api/v1/openapi.yaml", handleOpenapiYAML)
+	r.GET("/api/docs", handleSwaggerUI)
+
 	// WebSocket（支持 token 查询参数认证）
 	r.GET("/api/v1/ws/monitor", func(c *gin.Context) {
 		s.handleWSAuth(c)
@@ -332,8 +336,8 @@ func authMiddleware(token string) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		path := c.Request.URL.Path
 
-		// 健康检查不需要认证
-		if path == "/api/v1/health" {
+		// 健康检查与 API 文档不需要认证（F4：openapi.yaml / Swagger UI 为只读文档）
+		if path == "/api/v1/health" || path == "/api/v1/openapi.yaml" || path == "/api/docs" {
 			c.Next()
 			return
 		}

@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"encoding/hex"
 	"net/http"
 	"strings"
 
@@ -47,6 +48,17 @@ func (h *Handler) CreateDevice(c *gin.Context) {
 	if cfg.Phone == "" {
 		c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": "终端手机号（phone）不能为空"})
 		return
+	}
+	// F3：可选 SM4 密钥校验（hex 32 字符 = 16 字节）
+	if cfg.EncryptKey != "" {
+		if len(cfg.EncryptKey) != 32 {
+			c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": "encrypt_key 须为 32 个 hex 字符（16 字节 SM4 密钥），留空则不加密"})
+			return
+		}
+		if _, err := hex.DecodeString(cfg.EncryptKey); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": "encrypt_key 不是合法的 hex 字符串: " + err.Error()})
+			return
+		}
 	}
 	// ARCH-02：config.yaml simulator.* 作为新建设备的默认值兜底
 	if cfg.Protocol == "" {

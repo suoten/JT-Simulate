@@ -37,6 +37,25 @@ type Server struct {
 	snMu     sync.Mutex
 	sn       uint16 // 平台下行流水号
 	statConn atomic.Int64
+
+	// sm4KeyHex F3 国密扩展：配置后自动解密 SM4 加密的上行消息体，
+	// 并以 SM4 加密下行应答（预共享密钥）
+	sm4KeyHex string
+}
+
+// SetSM4KeyHex 配置 SM4 密钥（hex 32 字符 = 16 字节；空串清除）。
+// 须在 Start 前调用；运行中调用对后续帧生效。
+func (s *Server) SetSM4KeyHex(keyHex string) {
+	s.mu.Lock()
+	s.sm4KeyHex = keyHex
+	s.mu.Unlock()
+}
+
+// getSM4KeyHex 读取当前密钥配置
+func (s *Server) getSM4KeyHex() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.sm4KeyHex
 }
 
 // New 创建演示平台
@@ -217,6 +236,11 @@ func (s *Server) processBuffer(conn net.Conn, accum []byte) []byte {
 // handleJT808 处理 JT/T 808 上行帧并自动应答
 func (s *Server) handleJT808(conn net.Conn, frame []byte) {
 	codec := jt808.NewCodec()
+	sm4Key := s.getSM4KeyHex()
+	if sm4Key != "" {
+		// F3：配置了 SM4 密钥则可解密加密上行报文，并以加密应答
+		_ = codec.SetSM4KeyHex(sm4Key)
+	}
 	// 去除首尾 0x7E 后反转义
 	inner := frame[1 : len(frame)-1]
 	unescaped, err := jt808.Unescape(inner)
@@ -267,6 +291,10 @@ func (s *Server) handleJT808(conn net.Conn, frame []byte) {
 		Phone:       header.Phone,
 		SeqNum:      s.nextSN(),
 		Version2019: header.Version2019,
+	}
+	// F3：上行报文加密时，应答同步加密（预共享密钥）
+	if header.EncryptMethod == jt808.EncryptMethodSM4 && sm4Key != "" {
+		respHeader.EncryptMethod = jt808.EncryptMethodSM4
 	}
 	data, err := codec.Encode(respHeader, resp)
 	if err != nil {

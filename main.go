@@ -142,10 +142,20 @@ func runDesktop(cmd *cobra.Command, args []string) {
 	}
 	setupLogger(&cfg.Log)
 
-	eng := engine.NewWithStorage(cfg.Storage.Path) // ARCH-02：config.yaml storage.path 生效
+	// F2：按 config.yaml storage.type 选择 JSON/SQLite 后端（桌面模式）
+	st, closeStore, err := storage.Open(cfg.Storage.Type, cfg.Storage.Path)
+	if err != nil {
+		logger.Error("初始化存储失败，回退 JSON 文件存储", "type", cfg.Storage.Type, "error", err)
+		st = storage.New(cfg.Storage.Path)
+		closeStore = func() error { return nil }
+	}
+	eng := engine.NewWithStore(st)
+	defer func() { _ = closeStore() }()
 	// T4：老版本 data/devices.json 自动迁移到配置路径（幂等，不删除旧文件）
-	if _, err := storage.MigrateLegacyDevices(cfg.Storage.Path); err != nil {
-		logger.Error("旧版设备数据迁移失败", "error", err)
+	if cfg.Storage.Type == "" || cfg.Storage.Type == "json" || cfg.Storage.Type == "memory" {
+		if _, err := storage.MigrateLegacyDevices(cfg.Storage.Path); err != nil {
+			logger.Error("旧版设备数据迁移失败", "error", err)
+		}
 	}
 	if err := eng.LoadDevices(); err != nil {
 		logger.Error("加载持久化设备失败", "error", err)
@@ -223,10 +233,23 @@ func runServer(cmd *cobra.Command, args []string) {
 	logger.Info("JT-Simulate 启动", "version", version)
 	logger.Info("服务模式", "host", cfg.Server.Host, "port", cfg.Server.Port)
 
-	eng := engine.NewWithStorage(cfg.Storage.Path) // ARCH-02：config.yaml storage.path 生效
-	// T4：老版本 data/devices.json 自动迁移到配置路径（幂等，不删除旧文件）
-	if _, err := storage.MigrateLegacyDevices(cfg.Storage.Path); err != nil {
-		logger.Error("旧版设备数据迁移失败", "error", err)
+	// F2：按 config.yaml storage.type 选择 JSON/SQLite 后端
+	st, closeStore, err := storage.Open(cfg.Storage.Type, cfg.Storage.Path)
+	if err != nil {
+		logger.Error("初始化存储失败，回退 JSON 文件存储", "type", cfg.Storage.Type, "error", err)
+		st = storage.New(cfg.Storage.Path)
+		closeStore = func() error { return nil }
+	}
+	if cfg.Storage.Type == "sqlite" || cfg.Storage.Type == "sqlite3" || cfg.Storage.Type == "db" {
+		logger.Info("存储后端", "type", "sqlite", "path", cfg.Storage.Path)
+	}
+	eng := engine.NewWithStore(st)
+	defer func() { _ = closeStore() }()
+	// T4：老版本 data/devices.json 自动迁移（仅 JSON 后端有意义，幂等不删旧文件）
+	if cfg.Storage.Type == "" || cfg.Storage.Type == "json" || cfg.Storage.Type == "memory" {
+		if _, err := storage.MigrateLegacyDevices(cfg.Storage.Path); err != nil {
+			logger.Error("旧版设备数据迁移失败", "error", err)
+		}
 	}
 	if err := eng.LoadDevices(); err != nil {
 		logger.Error("加载持久化设备失败", "error", err)

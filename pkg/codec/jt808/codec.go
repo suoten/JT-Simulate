@@ -3,12 +3,17 @@ package jt808
 import (
 	"encoding/binary"
 	"fmt"
+	"sync"
 
 	"github.com/suoten/jt-simulate/pkg/types"
 )
 
 // JT808Codec JT808编解码器
-type JT808Codec struct{}
+type JT808Codec struct {
+	// F3 国密扩展：SM4 密钥（nil = 未配置）
+	mu     sync.RWMutex
+	sm4Key []byte
+}
 
 // NewCodec 创建编解码器
 func NewCodec() *JT808Codec {
@@ -314,6 +319,18 @@ func (c *JT808Codec) Encode(header *types.MessageHeader, body types.MessageBody)
 		return nil, fmt.Errorf("encode body: %w", err)
 	}
 
+	// F3 国密扩展：加密标识为 0b011 时以 SM4 加密消息体
+	//（必须在长度回写前完成——消息体属性中的长度应为密文长度）
+	if header.EncryptMethod == EncryptMethodSM4 {
+		key := c.getSM4Key()
+		if key == nil {
+			return nil, fmt.Errorf("消息 0x%04X 要求 SM4 加密但未配置 SM4 密钥（SetSM4Key）", header.MsgID)
+		}
+		if bodyBytes, err = encryptBodySM4(key, bodyBytes); err != nil {
+			return nil, fmt.Errorf("sm4 encrypt: %w", err)
+		}
+	}
+
 	// 校验消息体长度：消息体属性中的长度字段只有10位（最大1023），
 	// 超长且未启用分包时静默截断会产出损坏帧，必须显式报错
 	if len(bodyBytes) > MaxBodyLen && !header.HasPack {
@@ -380,6 +397,11 @@ func (c *JT808Codec) Decode(frame []byte) (*types.Message, error) {
 	if header.BodyLen < len(bodyData) {
 		// 容忍尾部填充/粘连残留，只取声明的字节数
 		bodyData = bodyData[:header.BodyLen]
+	}
+	// F3 国密扩展：加密标识为 0b011 时解密消息体
+	bodyData, err = c.DecryptIfNeeded(header, bodyData)
+	if err != nil {
+		return nil, err
 	}
 	body, err := c.ParseBodyWithVersion(header.MsgID, bodyData, header.Version2019)
 	if err != nil {

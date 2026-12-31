@@ -12,12 +12,18 @@ import (
 // MockStart 启动内置本地演示平台
 func (h *Handler) MockStart(c *gin.Context) {
 	var req struct {
-		Port int `json:"port"`
+		Port   int    `json:"port"`
+		SM4Key string `json:"sm4_key"` // F3：可选，hex 32 字符 = 16 字节 SM4 预共享密钥
 	}
 	if err := c.ShouldBindJSON(&req); err != nil && err.Error() != "EOF" {
 		c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": err.Error()})
 		return
 	}
+	if req.SM4Key != "" && len(req.SM4Key) != 32 {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": "sm4_key 须为 32 个 hex 字符（16 字节）"})
+		return
+	}
+	h.mock.SetSM4KeyHex(req.SM4Key)
 	if err := h.mock.Start(req.Port); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"success": false, "error": err.Error()})
 		return

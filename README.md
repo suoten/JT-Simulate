@@ -279,6 +279,9 @@ targets:
 
 > **改端口？** 把 `port: 8095` 改成你想要的端口，重启即可。
 > **启用 HTTPS？** 设置 `cert_file` 和 `key_file` 即可。
+> **换 SQLite 存储？** 配置 `storage.type: sqlite`（`storage.path` 指向 .db 文件），默认仍为 JSON 文件。
+> **API 文档？** 启动后访问 `/api/docs`（Swagger UI）或 `/api/v1/openapi.yaml`。
+> **国密加密？** 设备配置 `encrypt_key`（16 字节 hex）即启用 SM4 消息体加密（业界约定加密标识 0b011），内置演示平台配 `sm4_key` 可双向加解密。
 > **API 认证？** 服务模式请设置环境变量 `JT_SIMULATE_TOKEN`；未设置时系统会生成一次性随机令牌并在日志提示（不回显具体值），客户端需携带同名环境变量值访问。桌面模式自动免认证。
 > **常用平台地址？** 在 `targets[]` 中配置后，设备管理/压测/场景页会自动提供地址下拉与一键测通。
 
