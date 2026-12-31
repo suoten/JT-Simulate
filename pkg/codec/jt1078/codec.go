@@ -47,22 +47,41 @@ type RTPHeader struct {
 	SSRC        uint32
 }
 
-// RealtimeAVReqMessage 0x9101 实时音视频请求
+// RealtimeAVReqMessage 0x9101 实时音视频传输请求
+// JT/T 1078-2016 表17：(SeqNum 2B + 逻辑通道号 1B + 数据类型 1B + 码流类型 1B)
+// + 服务器IP长度(1B) + 服务器IP(变长) + 视频通道 TCP 端口(2B) + 视频通道 UDP 端口(2B)
 type RealtimeAVReqMessage struct {
-	SeqNum      uint16
-	LogicalCh   byte
-	DataType    byte
-	StreamType  byte
+	SeqNum     uint16
+	LogicalCh  byte
+	DataType   byte
+	StreamType byte
+	ServerIP   string // 流媒体服务器 IP
+	TCPPort    uint16 // 视频通道 TCP 端口
+	UDPPort    uint16 // 视频通道 UDP 端口
 }
 
 func (m *RealtimeAVReqMessage) MsgID() uint16 { return MsgIDRealtimeAVReq }
 
 func (m *RealtimeAVReqMessage) Marshal() ([]byte, error) {
-	buf := make([]byte, 5)
-	binary.BigEndian.PutUint16(buf[0:2], m.SeqNum)
-	buf[2] = m.LogicalCh
-	buf[3] = m.DataType
-	buf[4] = m.StreamType
+	ipBytes := []byte(m.ServerIP)
+	if len(ipBytes) == 0 || len(ipBytes) > 255 {
+		return nil, fmt.Errorf("1078 realtime av req: server IP length %d invalid (1-255)", len(ipBytes))
+	}
+	buf := make([]byte, 0, 5+1+len(ipBytes)+4)
+	seq := make([]byte, 2)
+	binary.BigEndian.PutUint16(seq, m.SeqNum)
+	buf = append(buf, seq...)
+	buf = append(buf, m.LogicalCh)
+	buf = append(buf, m.DataType)
+	buf = append(buf, m.StreamType)
+	buf = append(buf, byte(len(ipBytes)))
+	buf = append(buf, ipBytes...)
+	tcp := make([]byte, 2)
+	binary.BigEndian.PutUint16(tcp, m.TCPPort)
+	buf = append(buf, tcp...)
+	udp := make([]byte, 2)
+	binary.BigEndian.PutUint16(udp, m.UDPPort)
+	buf = append(buf, udp...)
 	return buf, nil
 }
 
@@ -74,34 +93,47 @@ func (m *RealtimeAVReqMessage) Unmarshal(data []byte) error {
 	m.LogicalCh = data[2]
 	m.DataType = data[3]
 	m.StreamType = data[4]
+	if len(data) > 5 {
+		ipLen := int(data[5])
+		if len(data) < 6+ipLen+4 {
+			return fmt.Errorf("1078 realtime av req: server IP field truncated")
+		}
+		m.ServerIP = string(data[6 : 6+ipLen])
+		ports := data[6+ipLen:]
+		m.TCPPort = binary.BigEndian.Uint16(ports[0:2])
+		m.UDPPort = binary.BigEndian.Uint16(ports[2:4])
+	}
 	return nil
 }
 
 // RealtimeAVCtrlMessage 0x9102 实时音视频控制
-// JT/T 1078-2016: 逻辑通道号(1) + 控制指令(1) + 切换类型(1) = 3字节
+// JT/T 1078-2016 表18：逻辑通道号(1) + 控制指令(1) + 切换类型(1) + 关闭音视频类型(1) = 4字节
 type RealtimeAVCtrlMessage struct {
-	LogicalCh  byte // 逻辑通道号
-	CtrlCmd    byte // 控制指令：0=关闭 1=切换码流
-	SwitchType byte // 切换类型（CtrlCmd=1时有效）：0=主码流 1=子码流
+	LogicalCh   byte // 逻辑通道号
+	CtrlCmd     byte // 控制指令：0=关闭 1=切换码流
+	SwitchType  byte // 切换类型（CtrlCmd=1时有效）：0=主码流 1=子码流
+	CloseAVType byte // 关闭音视频类型（CtrlCmd=0时有效）：bit0=关闭视频 bit1=关闭音频
 }
 
 func (m *RealtimeAVCtrlMessage) MsgID() uint16 { return MsgIDRealtimeAVCtrl }
 
 func (m *RealtimeAVCtrlMessage) Marshal() ([]byte, error) {
-	buf := make([]byte, 3)
+	buf := make([]byte, 4)
 	buf[0] = m.LogicalCh
 	buf[1] = m.CtrlCmd
 	buf[2] = m.SwitchType
+	buf[3] = m.CloseAVType
 	return buf, nil
 }
 
 func (m *RealtimeAVCtrlMessage) Unmarshal(data []byte) error {
-	if len(data) < 3 {
-		return fmt.Errorf("1078 realtime av ctrl too short")
+	if len(data) < 4 {
+		return fmt.Errorf("1078 realtime av ctrl too short (need 4 bytes)")
 	}
 	m.LogicalCh = data[0]
 	m.CtrlCmd = data[1]
 	m.SwitchType = data[2]
+	m.CloseAVType = data[3]
 	return nil
 }
 

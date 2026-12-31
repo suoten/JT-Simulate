@@ -1,45 +1,89 @@
-// JT-Simulate Frontend JS v7 - Core
+// JT-Simulate Frontend JS v8 - Core
+// 修复记录：BUG-01(WS URL)、SEC-05(XSS)、SEC-06(token 不入历史)、UX-03/05、EASE-01/08、PERF-08(visibilitychange)
 var API='/api/v1',ws=null,monitorMsgs=[],dashTimer=null,devTimer=null,stressTimer=null,scenarioTimer=null,trajTimer=null;
+var MONITOR_LIMIT=500; // PERF-08：监控环形缓存上限
 
-// === Token 管理（服务模式认证）===
+// === Token 管理（服务模式认证，SEC-06）===
 var AUTH_TOKEN=null;
 (function(){
-    // 1. 先从 URL 参数 ?token=xxx 获取
     var p=new URLSearchParams(location.search);
     var t=p.get('token');
-    if(t){AUTH_TOKEN=t;try{localStorage.setItem('jt_simulate_token',t);}catch(e){}}
-    // 2. 再从 localStorage 获取
+    if(t){AUTH_TOKEN=t;try{localStorage.setItem('jt_simulate_token',t);}catch(e){}
+        // 立即从地址栏清除 token，避免泄漏到浏览器历史/Referer
+        try{p.delete('token');var qs=p.toString();history.replaceState(null,'',location.pathname+(qs?'?'+qs:'')+location.hash);}catch(e){}}
     if(!AUTH_TOKEN){try{AUTH_TOKEN=localStorage.getItem('jt_simulate_token');}catch(e){}}
-    // 3. 桌面模式（127.0.0.1）不需要 token
     if(!AUTH_TOKEN&&(location.hostname==='127.0.0.1'||location.hostname==='localhost')){
-        AUTH_TOKEN=''; // 桌面模式，空 token 表示不发送 Authorization header
+        AUTH_TOKEN='';
     }
 })();
 
-// fetch 包装器：自动注入 Authorization header
-function _fetch(url,opt){
+// fetch 包装器：自动注入 Authorization header；401 时弹出 Token 输入引导（UX-05）
+async function _fetch(url,opt){
     opt=opt||{};
     opt.headers=opt.headers||{};
-    if(AUTH_TOKEN){
-        opt.headers['Authorization']='Bearer '+AUTH_TOKEN;
+    if(AUTH_TOKEN){opt.headers['Authorization']='Bearer '+AUTH_TOKEN;}
+    var r=await fetch(url,opt);
+    if(r.status===401&&!url.includes('/workshop/analyze')){
+        r.clone().json().catch(function(){return {};}).then(function(d){
+            if(!window.__tokenPromptShown){window.__tokenPromptShown=true;promptForToken(function(){window.__tokenPromptShown=false;});}
+        });
     }
-    return fetch(url,opt);
+    return r;
 }
+function promptForToken(after){
+    var overlay=document.createElement('div');
+    overlay.className='modal-overlay';
+    overlay.onclick=function(e){if(e.target===overlay){overlay.remove();if(after)after();}};
+    overlay.innerHTML='<div class="modal-content" style="max-width:420px"><div class="modal-header"><h3>'+icon('shield')+'需要访问令牌</h3></div><div class="modal-body"><p style="color:#bbb;font-size:13px">服务模式已启用鉴权。请输入服务端 JT_SIMULATE_TOKEN 对应的令牌：</p><div class="form-group"><input type="password" id="token-input" placeholder="粘贴访问令牌" autocomplete="off"></div></div><div class="modal-footer"><button class="btn" id="token-cancel">取消</button> <button class="btn btn-primary" id="token-ok">保存并重试</button></div></div>';
+    document.body.appendChild(overlay);
+    overlay.querySelector('#token-cancel').onclick=function(){overlay.remove();if(after)after();};
+    overlay.querySelector('#token-ok').onclick=function(){
+        var v=overlay.querySelector('#token-input').value.trim();
+        if(v){AUTH_TOKEN=v;try{localStorage.setItem('jt_simulate_token',v);}catch(e){}}
+        overlay.remove();if(after)after();
+    };
+}
+
+// BUG-01：修复三元运算符与字符串拼接优先级错误（HTTPS 下 base 丢失 host）
 function _wsUrl(path){
-    var base=location.protocol==='https:'?'wss://':'ws://'+location.host+path;
+    var scheme=location.protocol==='https:'?'wss://':'ws://';
+    var base=scheme+location.host+path;
     if(AUTH_TOKEN){base+='?token='+encodeURIComponent(AUTH_TOKEN);}
     return base;
 }
-function copyToClipboard(text){var ta=document.createElement('textarea');ta.value=text;ta.style.position='fixed';ta.style.opacity='0';document.body.appendChild(ta);ta.select();try{document.execCommand('copy');toast('已复制到剪贴板','success');}catch(e){toast('复制失败','error');}document.body.removeChild(ta);}
+function copyToClipboard(text){
+    // UX-08：优先使用现代 Clipboard API，降级 execCommand
+    if(navigator.clipboard&&navigator.clipboard.writeText){
+        navigator.clipboard.writeText(text).then(function(){toast('已复制到剪贴板','success');},function(){_legacyCopy(text);});
+        return;
+    }
+    _legacyCopy(text);
+}
+function _legacyCopy(text){var ta=document.createElement('textarea');ta.value=text;ta.style.position='fixed';ta.style.opacity='0';document.body.appendChild(ta);ta.select();try{document.execCommand('copy');toast('已复制到剪贴板','success');}catch(e){toast('复制失败','error');}document.body.removeChild(ta);}
 function copyEncodeOutput(){var el=document.getElementById('encode-output');if(el)copyToClipboard(el.textContent);}
 
+// EASE-08：Toast 改为可堆叠队列（不再互相覆盖），错误提示停留更久
 function toast(msg,type){
+    var wrap=document.getElementById('toast-stack');
+    if(!wrap){wrap=document.createElement('div');wrap.id='toast-stack';wrap.style.cssText='position:fixed;top:16px;right:16px;z-index:10000;display:flex;flex-direction:column;gap:8px;max-width:360px';document.body.appendChild(wrap);}
     var t=document.createElement('div');
     t.className='toast toast-'+(type||'info');
-    t.innerHTML='<span>'+(type==='success'?'✓':type==='error'?'✕':'ℹ')+'</span> '+msg;
-    document.body.appendChild(t);
-    setTimeout(function(){t.classList.add('hide');setTimeout(function(){t.remove();},300);},3000);
+    t.style.cssText='position:static;display:flex;align-items:flex-start;gap:8px;margin:0';
+    var iconTxt=type==='success'?'✓':type==='error'?'✕':'ℹ';
+    var iconEl=document.createElement('span');iconEl.textContent=iconTxt;t.appendChild(iconEl);
+    var msgEl=document.createElement('span');msgEl.textContent=String(msg);msgEl.style.wordBreak='break-all';t.appendChild(msgEl);
+    wrap.appendChild(t);
+    var stay=(type==='error')?6000:3000;
+    setTimeout(function(){t.classList.add('hide');setTimeout(function(){t.remove();},300);},stay);
 }
+
+// EASE-08：Esc 关闭所有弹窗 + Enter 提交聚焦表单
+document.addEventListener('keydown',function(e){
+    if(e.key==='Escape'){
+        var overlays=document.querySelectorAll('.modal-overlay');
+        if(overlays.length){overlays[overlays.length-1].remove();}
+    }
+});
 
 var ICO={
     dashboard:'<svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/></svg>',
@@ -79,10 +123,11 @@ var ICO={
 function icon(name,cls){return '<span class="'+(cls||'card-icon')+'">'+(ICO[name]||ICO.empty)+'</span>';}
 function btnIcon(name){return '<span class="btn-icon">'+(ICO[name]||ICO.empty)+'</span>';}
 
-function FI(id,l,v){return '<div class="form-group"><label>'+l+'</label><input type="text" id="f-'+id+'" value="'+(v||'')+'"></div>';}
-function NI(id,l,v){return '<div class="form-group"><label>'+l+'</label><input type="number" id="f-'+id+'" value="'+(v||'0')+'"></div>';}
+function FI(id,l,v){return '<div class="form-group"><label>'+l+'</label><input type="text" id="f-'+id+'" value="'+escH(v||'')+'"></div>';}
+function NI(id,l,v){return '<div class="form-group"><label>'+l+'</label><input type="number" id="f-'+id+'" value="'+escH(v||'0')+'"></div>';}
 function pO(){return PROTOCOLS.map(function(p){return '<option value="'+p.id+'">'+p.name+'</option>';}).join('');}
-function escH(s){return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');}
+// SEC-05：补齐双引号与单引号转义，阻断属性逃逸型 XSS
+function escH(s){return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');}
 function stateBadge(state){
     var colors={online:'badge-green',connecting:'badge-yellow',offline:'badge-gray',closing:'badge-gray',unknown:'badge-gray'};
     var labels={online:'在线',connecting:'连接中',offline:'离线',closing:'关闭中',unknown:'未知'};
@@ -94,14 +139,18 @@ function stateBadge(state){
 function locF(){return '<div class="grid-2">'+NI('latitude','纬度','39.9093')+NI('longitude','经度','116.3974')+NI('speed','速度(km/h)','60')+NI('direction','方向(0-359)','180')+'</div>';}
 function vehF(){return NI('vehicle_color','车牌颜色(0-9)','1')+FI('vehicle_plate','车牌号','京A12345');}
 
-// 导航
-document.querySelectorAll('.nav-item').forEach(function(el){el.addEventListener('click',function(){showPage(this.dataset.page,this);});});
+// 导航（UX-03：统一按 data-page 查找，不再用数字下标）
+function navEl(page){return document.querySelector('.nav-item[data-page="'+page+'"]');}
+function gotoPage(n){showPage(n,navEl(n));}
+document.querySelectorAll('.nav-item').forEach(function(el){
+    el.setAttribute('tabindex','0'); // UX-07：键盘可达
+    el.setAttribute('role','button');
+    el.addEventListener('click',function(){showPage(el.dataset.page,el);});
+    el.addEventListener('keydown',function(e){if(e.key==='Enter'||e.key===' '){e.preventDefault();showPage(el.dataset.page,el);}});
+});
 function showPage(n,el){
-    if(dashTimer){clearInterval(dashTimer);dashTimer=null;}
-    if(devTimer){clearInterval(devTimer);devTimer=null;}
-    if(stressTimer){clearInterval(stressTimer);stressTimer=null;}
-    if(typeof scenarioTimer!=='undefined'&&scenarioTimer){clearInterval(scenarioTimer);scenarioTimer=null;}
-    if(typeof trajTimer!=='undefined'&&trajTimer){clearInterval(trajTimer);trajTimer=null;}
+    [dashTimer,devTimer,stressTimer,scenarioTimer,trajTimer].forEach(function(t){if(t)clearInterval(t);});
+    dashTimer=devTimer=stressTimer=scenarioTimer=trajTimer=null;
     if(n!=='monitor'&&ws){ws.close();ws=null;}
     document.querySelectorAll('.page').forEach(function(e){e.classList.add('hidden');});
     document.getElementById('page-'+n).classList.remove('hidden');
@@ -110,6 +159,19 @@ function showPage(n,el){
     var fn={dashboard:renderDashboard,workshop:renderWorkshop,devices:renderDevices,monitor:renderMonitor,stress:renderStress,scenario:renderScenario,trajectory:renderTrajectory,checker:renderChecker,settings:renderSettings};
     if(fn[n])fn[n]();
 }
+
+// PERF-08：标签页隐藏时暂停轮询，恢复时立即刷新一次
+var _visibilityPaused=false;
+document.addEventListener('visibilitychange',function(){
+    if(document.hidden){_visibilityPaused=true;
+        [dashTimer,devTimer,stressTimer,scenarioTimer,trajTimer].forEach(function(t){if(t)clearInterval(t);});
+        dashTimer=devTimer=stressTimer=scenarioTimer=trajTimer=null;
+    }else{
+        _visibilityPaused=false;
+        var active=document.querySelector('.nav-item.active');
+        if(active)showPage(active.dataset.page,active);
+    }
+});
 
 // 仪表盘
 function renderDashboard(){
@@ -123,18 +185,20 @@ function renderDashboard(){
             '<div class="stat-card"><div class="stat-icon-bar" style="color:#66bb6a;margin-bottom:8px">'+icon('activity','card-icon')+'</div><div class="stat-value" id="stat-status" style="color:#66bb6a">运行中</div><div class="stat-label">系统状态</div></div>'+
         '</div>'+
         '<div class="card guide-card"><div style="display:flex;align-items:flex-start;gap:12px"><div style="flex-shrink:0;color:var(--accent)">'+icon('info','card-icon')+'</div><div><div style="color:var(--accent);font-size:13px;font-weight:600;margin-bottom:8px">快速入门</div><div style="color:var(--text-muted);font-size:12px;line-height:2">'+
+        '<div style="margin-bottom:10px">没有现成平台？点击下方按钮，<b style="color:var(--accent)">30 秒体验完整闭环</b>（自动启动内置演示平台 + 创建示例设备）</div>'+
+        '<button class="btn btn-primary" id="demo-start-btn" onclick="startDemoExperience()" style="margin-bottom:12px">'+btnIcon('play')+'一键体验完整闭环</button>'+
         '<div style="margin-bottom:6px"><strong style="color:var(--accent)">第1步：</strong>到「报文工坊」构造和验证报文编解码</div>'+
-        '<div style="margin-bottom:6px"><strong style="color:var(--accent)">第2步：</strong>到「设备管理」创建仿真设备，填入目标平台地址（如 <code style="color:var(--accent)">127.0.0.1:7611</code>）</div>'+
+        '<div style="margin-bottom:6px"><strong style="color:var(--accent)">第2步：</strong>到「设备管理」创建仿真设备，填入目标平台地址</div>'+
         '<div style="margin-bottom:6px"><strong style="color:var(--accent)">第3步：</strong>启动设备后到「消息监控」查看实时报文交互</div>'+
         '<div style="margin-bottom:6px"><strong style="color:var(--accent)">第4步：</strong>到「场景模拟」运行预置场景测试完整业务流程</div>'+
         '<div><strong style="color:var(--accent)">第5步：</strong>到「合规检查」验证报文是否符合协议规范</div>'+
         '</div></div></div></div>'+
         '<div class="card"><h3>'+icon('cube')+'支持协议与版本</h3>'+b+'</div>'+
         '<div class="card"><h3>'+icon('activity')+'快速操作</h3>'+
-            '<button class="btn btn-primary" onclick="showPage(\'workshop\',document.querySelectorAll(\'.nav-item\')[1])">'+btnIcon('send')+'构造报文</button> '+
-            '<button class="btn btn-primary" onclick="showPage(\'devices\',document.querySelectorAll(\'.nav-item\')[2])">'+btnIcon('plus')+'创建设备</button> '+
-            '<button class="btn btn-primary" onclick="showPage(\'stress\',document.querySelectorAll(\'.nav-item\')[4])">'+btnIcon('stress')+'压力测试</button> '+
-            '<button class="btn btn-primary" onclick="showPage(\'checker\',document.querySelectorAll(\'.nav-item\')[6])">'+btnIcon('shield')+'合规检查</button>'+
+            '<button class="btn btn-primary" onclick="gotoPage(\'workshop\')">'+btnIcon('send')+'构造报文</button> '+
+            '<button class="btn btn-primary" onclick="gotoPage(\'devices\')">'+btnIcon('plus')+'创建设备</button> '+
+            '<button class="btn btn-primary" onclick="gotoPage(\'stress\')">'+btnIcon('stress')+'压力测试</button> '+
+            '<button class="btn btn-primary" onclick="gotoPage(\'checker\')">'+btnIcon('shield')+'合规检查</button>'+
         '</div>';
     loadStats();
     dashTimer=setInterval(loadStats,3000);
@@ -142,10 +206,45 @@ function renderDashboard(){
 async function loadStats(){
     try{
         var r=await _fetch(API+'/stats');var d=await r.json();var el;
+        updateSidebarStatus(true); // 侧边栏状态联动（UX-07）
         if((el=document.getElementById('stat-total')))el.textContent=d.total_devices||0;
         if((el=document.getElementById('stat-online'))){var online=d.online_devices||0;el.textContent=online;el.style.color=online>0?'#66bb6a':'#888';}
         if((el=document.getElementById('stat-messages')))el.textContent=d.total_messages||0;
-    }catch(e){console.error(e);}
+    }catch(e){
+        // 侧边栏状态联动 /health（UX-07：不再永远显示「系统运行中」）
+        updateSidebarStatus(false);
+    }
+}
+function updateSidebarStatus(ok){
+    var f=document.querySelector('.sidebar-footer span:last-child');
+    var d=document.querySelector('.sidebar-footer .dot');
+    if(f)f.textContent=ok?'系统运行中':'服务不可达';
+    if(d)d.style.background=ok?'#4caf50':'#ef5350';
+}
+
+// EASE-01：一键体验完整闭环（启动内置演示平台 → 创建示例设备 → 启动 → 跳转监控）
+async function startDemoExperience(){
+    var btn=document.getElementById('demo-start-btn');
+    if(btn){btn.disabled=true;btn.textContent='体验启动中...';}
+    try{
+        var r=await _fetch(API+'/mock/start',{method:'POST',headers:{'Content-Type':'application/json; charset=utf-8'},body:'{}'});
+        var d=await r.json();
+        if(!d.success){toast('演示平台启动失败: '+(d.error||'未知错误'),'error');return;}
+        var addr=d.target_addr||('127.0.0.1:'+(d.port||7611));
+        toast('内置演示平台已就绪：'+addr,'success');
+        // 创建示例设备
+        var cfg={id:'demo001',protocol:'jt808',phone:'013800001234',plate:'京A12345',target_addr:addr,location_interval:5,heartbeat_interval:15,auth_code:'demo-auth-1234',manufacturer:'SUOTE',terminal_model:'JT-DEMO',terminal_id:'DEMO001'};
+        r=await _fetch(API+'/devices',{method:'POST',headers:{'Content-Type':'application/json; charset=utf-8'},body:JSON.stringify(cfg)});
+        d=await r.json();
+        if(d.success){toast('示例设备 demo001 已创建','success');}
+        else{toast('设备已存在或创建失败: '+(d.error||''),'info');}
+        // 启动设备
+        r=await _fetch(API+'/devices/demo001/start',{method:'POST'});
+        d=await r.json();
+        toast(d.success?'设备已上线，正在向演示平台上报位置':'设备启动异常: '+(d.error||''),d.success?'success':'error');
+        gotoPage('monitor');
+    }catch(e){toast('请求失败: '+e.message,'error');}
+    finally{if(btn){btn.disabled=false;btn.innerHTML=btnIcon('play')+'一键体验完整闭环';}}
 }
 
 // 报文工坊
@@ -165,13 +264,22 @@ function updateF(){
     c.innerHTML=h;
 }
 
+// EASE-05：工坊字段采集兼容 select/textarea（UX-08）
+function collectEncodeFields(){
+    var fields={};
+    document.querySelectorAll('#encode-fields [id^="f-"]').forEach(function(el){
+        var key=el.id.substring(2);
+        if(el.tagName==='SELECT'){fields[key]=el.value;return;}
+        fields[key]=el.type==='number'?(parseFloat(el.value)||0):el.value;
+    });
+    return fields;
+}
+
 async function encodeMsg(){
     var p=document.getElementById('encode-protocol').value,v=document.getElementById('encode-version').value,mid=document.getElementById('encode-msgid').value,phone=document.getElementById('encode-phone').value,out=document.getElementById('encode-output');
     out.style.color='#66bb6a';out.textContent='生成中...';
-    var fields={};
-    document.querySelectorAll('#encode-fields input[id^="f-"]').forEach(function(el){var key=el.id.substring(2);fields[key]=el.type==='number'?(parseFloat(el.value)||0):el.value;});
     try{
-        var r=await _fetch(API+'/workshop/encode',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({protocol:p,version:v,msg_id:mid,phone:phone,fields:fields})});
+        var r=await _fetch(API+'/workshop/encode',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({protocol:p,version:v,msg_id:mid,phone:phone,fields:collectEncodeFields()})});
         var d=await r.json();
         if(d.success){out.textContent=d.hex;var ah=document.getElementById('analyze-hex'),ap=document.getElementById('analyze-protocol'),cb=document.getElementById('encode-copy-btn');if(ah)ah.value=d.hex;if(ap)ap.value=p;if(cb)cb.style.display='inline-flex';}
         else{out.style.color='#ef5350';out.textContent='错误: '+(d.error||'未知错误');}
@@ -185,15 +293,10 @@ async function analyzeMsg(){
         var d=await r.json();
         if(d.success){
             var iss='';
-            if(d.issues&&d.issues.length>0){iss='<div style="margin-top:8px">';d.issues.forEach(function(i){var c=i.level==='error'?'#ef5350':'#ff9800';iss+='<div style="color:'+c+';font-size:13px;margin:2px 0">['+i.level.toUpperCase()+'] '+i.field+': '+i.message+'</div>';});iss+='</div>';}
-            result.innerHTML='<div style="margin-bottom:8px"><span style="color:#888;font-size:13px">消息ID: </span><span style="color:#4fc3f7">'+d.msg_id+'</span> <span style="color:#888;font-size:13px;margin-left:12px">名称: </span><span style="color:#66bb6a">'+d.msg_name+'</span></div><div style="margin-bottom:8px"><span style="color:#888;font-size:13px">终端: </span><span>'+d.phone+'</span> <span style="color:#888;font-size:13px;margin-left:12px">流水号: </span><span>'+d.seq_num+'</span></div>'+iss+'<div style="margin-top:12px"><label style="font-size:12px;color:#aaa;display:block;margin-bottom:4px">解析结果</label><pre class="result-pre">'+escH(JSON.stringify(d.parsed,null,2))+'</pre></div>';
-        }else{result.innerHTML='<div style="color:#ef5350">分析失败: '+(d.error||'未知错误')+'</div>';}
-    }catch(e){result.innerHTML='<div style="color:#ef5350">请求失败: '+e.message+'</div>';}
-}
-
-// 设置
-function renderSettings(){
-    document.getElementById('page-settings').innerHTML='<h2 class="page-title">设置</h2><div class="card"><h3>'+icon('info')+'系统信息</h3><div class="info-row"><span class="info-label">版本</span><span class="info-value">JT-Simulate v1.0</span></div><div class="info-row"><span class="info-label">支持协议</span><span class="info-value">JT/T 808, JT/T 809, JT/T 1078, JT/T 905, JT/T 1045, JT/T 1253, GB/T 32960</span></div><div class="info-row"><span class="info-label">协议版本</span><span class="info-value">808(2011/2013/2019), 809(2011/2019), 1078(2016/2022), 905(2014), 1045(2018), 1253(2019), 32960(2016)</span></div></div><div class="card"><h3>'+icon('network')+'API信息</h3><div class="info-row"><span class="info-label">Base URL</span><span class="info-value"><code>'+API+'</code></span></div><div class="info-row"><span class="info-label">编码</span><span class="info-value"><code>POST /workshop/encode</code></span></div><div class="info-row"><span class="info-label">分析</span><span class="info-value"><code>POST /workshop/analyze</code></span></div><div class="info-row"><span class="info-label">设备</span><span class="info-value"><code>GET/POST /devices</code></span></div><div class="info-row"><span class="info-label">合规</span><span class="info-value"><code>POST /check/compliance</code></span></div><div class="info-row"><span class="info-label">压测</span><span class="info-value"><code>POST /stress/run</code></span></div></div>';
+            if(d.issues&&d.issues.length>0){iss='<div style="margin-top:8px">';d.issues.forEach(function(i){var c=i.level==='error'?'#ef5350':'#ff9800';iss+='<div style="color:'+c+';font-size:13px;margin:2px 0">['+escH(i.level.toUpperCase())+'] '+escH(i.field)+': '+escH(i.message)+'</div>';});iss+='</div>';}
+            result.innerHTML='<div style="margin-bottom:8px"><span style="color:#888;font-size:13px">消息ID: </span><span style="color:#4fc3f7">'+escH(d.msg_id)+'</span> <span style="color:#888;font-size:13px;margin-left:12px">名称: </span><span style="color:#66bb6a">'+escH(d.msg_name)+'</span></div><div style="margin-bottom:8px"><span style="color:#888;font-size:13px">终端: </span><span>'+escH(d.phone)+'</span> <span style="color:#888;font-size:13px;margin-left:12px">流水号: </span><span>'+escH(d.seq_num)+'</span></div>'+iss+'<div style="margin-top:12px"><label style="font-size:12px;color:#aaa;display:block;margin-bottom:4px">解析结果</label><pre class="result-pre">'+escH(JSON.stringify(d.parsed,null,2))+'</pre></div>';
+        }else{result.innerHTML='<div style="color:#ef5350">分析失败: '+escH(d.error||'未知错误')+'</div>';}
+    }catch(e){result.innerHTML='<div style="color:#ef5350">请求失败: '+escH(e.message)+'</div>';}
 }
 
 // 初始化

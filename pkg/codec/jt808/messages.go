@@ -92,68 +92,125 @@ func (m *HeartbeatMessage) Unmarshal(data []byte) error     { return nil }
 type RegisterMessage struct {
 	ProvinceID    uint16 // 省域ID（JT/T 808-2019 表3，2字节）
 	CityID        uint16 // 市县域ID（2字节）
-	Manufacturer  string // 制造商ID（5字节）
-	TerminalModel string // 终端型号（20字节）
-	TerminalID    string // 终端ID（7字节）
-	PlateColor    byte   // 车牌颜色（1字节）
+	Manufacturer  string // 制造商ID（2013: 5字节；2019: 11字节）
+	TerminalModel string // 终端型号（2013: 20字节；2019: 30字节）
+	TerminalID    string // 终端ID（2013: 7字节；2019: 30字节）
+	PlateColor    byte   // 车牌颜色（1字节；0=无牌车，此时用 VIN 字段）
 	PlateNumber   string // 车牌号码（GBK编码，变长）
+	VIN           string // 车辆识别码（无牌车时 17 字节，2019 版）
+	// Version 编解码所依据的协议版本；由 codec.Decode/Encode 自动注入，
+	// 也可由调用方显式指定。零值按 2013 版处理以兼容旧行为
+	Version Version808
 }
 
 func (m *RegisterMessage) MsgID() uint16 { return MsgIDRegister }
 
+// setVersion2019 实现 versionAwareBody 接口，由编解码器自动注入协议版本
+func (m *RegisterMessage) setVersion2019(is2019 bool) {
+	if is2019 {
+		m.Version = Version808_2019
+	} else if m.Version == Version808_2019 {
+		m.Version = Version808_2013
+	}
+}
+
+// registerFieldLens 返回当前版本下的 制造商/型号/终端ID 字段长度
+func (m *RegisterMessage) registerFieldLens() (manuLen, modelLen, tidLen int) {
+	if m.Version == Version808_2019 {
+		return 11, 30, 30 // JT/T 808-2019：固定前段 4+11+30+30+1 = 76 字节
+	}
+	return 5, 20, 7 // JT/T 808-2011/2013：前段 37 字节
+}
+
+// gbkEncodeGBK 编码为 GBK 字节（失败时回退 UTF-8 原样）
+func gbkEncode(s string) []byte {
+	enc := simplifiedchinese.GBK.NewEncoder()
+	if b, err := enc.Bytes([]byte(s)); err == nil {
+		return b
+	}
+	return []byte(s)
+}
+
 func (m *RegisterMessage) Marshal() ([]byte, error) {
-	buf := make([]byte, 0, 50)
+	manuLen, modelLen, tidLen := m.registerFieldLens()
+	buf := make([]byte, 0, 4+manuLen+modelLen+tidLen+25)
 	provBytes := make([]byte, 2)
 	binary.BigEndian.PutUint16(provBytes, m.ProvinceID)
 	buf = append(buf, provBytes...)
 	cityBytes := make([]byte, 2)
 	binary.BigEndian.PutUint16(cityBytes, m.CityID)
 	buf = append(buf, cityBytes...)
-	manu := []byte(m.Manufacturer)
-	for len(manu) < 5 {
+
+	// 按字段定长写入，超长截断（GBK/ASCII 均为单字节字符，不存在 UTF-8 截断问题）
+	manu := gbkEncode(m.Manufacturer)
+	for len(manu) < manuLen {
 		manu = append(manu, 0)
 	}
-	buf = append(buf, manu[:5]...)
-	model := []byte(m.TerminalModel)
-	for len(model) < 20 {
+	buf = append(buf, manu[:manuLen]...)
+	model := gbkEncode(m.TerminalModel)
+	for len(model) < modelLen {
 		model = append(model, 0)
 	}
-	buf = append(buf, model[:20]...)
-	tid := []byte(m.TerminalID)
-	for len(tid) < 7 {
+	buf = append(buf, model[:modelLen]...)
+	tid := gbkEncode(m.TerminalID)
+	for len(tid) < tidLen {
 		tid = append(tid, 0)
 	}
-	buf = append(buf, tid[:7]...)
+	buf = append(buf, tid[:tidLen]...)
+
 	buf = append(buf, m.PlateColor)
-	if m.PlateColor != 0 && m.PlateNumber != "" {
-		enc := simplifiedchinese.GBK.NewEncoder()
-		plateBytes, err := enc.Bytes([]byte(m.PlateNumber))
-		if err != nil {
-			plateBytes = []byte(m.PlateNumber)
+	if m.PlateColor == 0 {
+		// JT/T 808-2019：车牌颜色为 0 表示无牌车，写入 17 字节 VIN
+		if m.VIN != "" {
+			vin := []byte(m.VIN)
+			for len(vin) < 17 {
+				vin = append(vin, 0)
+			}
+			buf = append(buf, vin[:17]...)
 		}
-		buf = append(buf, plateBytes...)
+	} else if m.PlateNumber != "" {
+		buf = append(buf, gbkEncode(m.PlateNumber)...)
 	}
 	return buf, nil
 }
 
 func (m *RegisterMessage) Unmarshal(data []byte) error {
-	if len(data) < 36 {
+	manuLen, modelLen, tidLen := m.registerFieldLens()
+	fixed := 4 + manuLen + modelLen + tidLen
+	if len(data) < fixed {
 		return ErrDataTooShort
 	}
 	m.ProvinceID = binary.BigEndian.Uint16(data[0:2])
 	m.CityID = binary.BigEndian.Uint16(data[2:4])
-	m.Manufacturer = trimNull(data[4:9])
-	m.TerminalModel = trimNull(data[9:29])
-	m.TerminalID = trimNull(data[29:36])
-	if len(data) > 36 {
-		m.PlateColor = data[36]
-		if len(data) > 37 && m.PlateColor != 0 {
-			rawPlate := data[37:]
-			dec := simplifiedchinese.GBK.NewDecoder()
-			if decoded, err := dec.String(string(rawPlate)); err == nil {
+	dec := simplifiedchinese.GBK.NewDecoder()
+	if decoded, err := dec.String(string(data[4 : 4+manuLen])); err == nil {
+		m.Manufacturer = trimNull([]byte(decoded))
+	} else {
+		m.Manufacturer = trimNull(data[4 : 4+manuLen])
+	}
+	if decoded, err := dec.String(string(data[4+manuLen : 4+manuLen+modelLen])); err == nil {
+		m.TerminalModel = trimNull([]byte(decoded))
+	} else {
+		m.TerminalModel = trimNull(data[4+manuLen : 4+manuLen+modelLen])
+	}
+	if decoded, err := dec.String(string(data[fixed-tidLen : fixed])); err == nil {
+		m.TerminalID = trimNull([]byte(decoded))
+	} else {
+		m.TerminalID = trimNull(data[fixed-tidLen : fixed])
+	}
+	if len(data) > fixed {
+		m.PlateColor = data[fixed]
+		tail := data[fixed+1:]
+		if m.PlateColor == 0 {
+			// 无牌车：17 字节 VIN
+			if len(tail) >= 17 {
+				m.VIN = trimNull(tail[:17])
+			}
+		} else if len(tail) > 0 {
+			if decoded, err := dec.String(string(tail)); err == nil {
 				m.PlateNumber = strings.TrimRight(decoded, "\x00")
 			} else {
-				m.PlateNumber = strings.TrimRight(string(rawPlate), "\x00")
+				m.PlateNumber = strings.TrimRight(string(tail), "\x00")
 			}
 		}
 	}
@@ -200,38 +257,63 @@ type AuthMessage struct {
 	AuthCode        string
 	IMEI            string
 	SoftwareVersion string
+	// Version 编解码所依据的协议版本；由 codec.Decode/Encode 自动注入。
+	// 2019 版格式：鉴权码长度(1B) + 鉴权码 + IMEI(15B) + 软件版本号(20B)；
+	// 2011/2013 版格式：纯鉴权码
+	Version Version808
 }
 
 func (m *AuthMessage) MsgID() uint16 { return MsgIDAuth }
 
+// setVersion2019 实现 versionAwareBody 接口
+func (m *AuthMessage) setVersion2019(is2019 bool) {
+	if is2019 {
+		m.Version = Version808_2019
+	} else if m.Version == Version808_2019 {
+		m.Version = Version808_2013
+	}
+}
+
 func (m *AuthMessage) Marshal() ([]byte, error) {
-	buf := make([]byte, 0, len(m.AuthCode)+15+len(m.SoftwareVersion))
-	buf = append(buf, []byte(m.AuthCode)...)
-	if m.IMEI != "" {
+	if m.Version == Version808_2019 {
+		// JT/T 808-2019：鉴权码长度(1B) + 鉴权码 + IMEI(15B) + 软件版本号(20B)
+		buf := make([]byte, 0, 1+len(m.AuthCode)+15+20)
+		buf = append(buf, byte(len(m.AuthCode)))
+		buf = append(buf, []byte(m.AuthCode)...)
 		imei := make([]byte, 15)
 		copy(imei, m.IMEI)
 		buf = append(buf, imei...)
+		ver := make([]byte, 20)
+		copy(ver, m.SoftwareVersion)
+		buf = append(buf, ver...)
+		return buf, nil
 	}
-	if m.SoftwareVersion != "" {
-		buf = append(buf, []byte(m.SoftwareVersion)...)
-	}
-	return buf, nil
+	// 2011/2013 版：仅鉴权码
+	return []byte(m.AuthCode), nil
 }
 
 func (m *AuthMessage) Unmarshal(data []byte) error {
-	// JT/T 808-2019: 鉴权码为变长，后续 IMEI 15字节 + 软件版本号
-	// 解析策略：如果剩余数据 >= 15 字节，则取最后 15 字节作为 IMEI
-	// 如果剩余数据 > 15 字节，则 IMEI 之前的数据为鉴权码，之后为软件版本号
-	if len(data) <= 15 {
-		// 2011/2013版：只有鉴权码
-		m.AuthCode = string(data)
+	if m.Version == Version808_2019 {
+		// 2019 版：鉴权码长度(1B) + 鉴权码 + IMEI(15B) + 软件版本号(20B)
+		if len(data) < 1 {
+			return ErrDataTooShort
+		}
+		authLen := int(data[0])
+		if len(data) < 1+authLen {
+			return ErrDataTooShort
+		}
+		m.AuthCode = string(data[1 : 1+authLen])
+		rest := data[1+authLen:]
+		if len(rest) >= 15 {
+			m.IMEI = trimNull(rest[:15])
+		}
+		if len(rest) >= 35 {
+			m.SoftwareVersion = trimNull(rest[15:35])
+		}
 		return nil
 	}
-	// 2019版：鉴权码 + IMEI(15) + 软件版本号
-	imeiStart := len(data) - 15
-	m.AuthCode = string(data[:imeiStart])
-	m.IMEI = string(data[imeiStart : imeiStart+15])
-	// 软件版本号在 IMEI 之后，但长度由终端属性上报决定，此处不解析
+	// 2011/2013 版：仅鉴权码
+	m.AuthCode = string(data)
 	return nil
 }
 
@@ -360,6 +442,15 @@ type LocationBatchMessage struct {
 }
 
 func (m *LocationBatchMessage) MsgID() uint16 { return MsgIDLocationBatch }
+
+// setVersion2019 实现 versionAwareBody 接口，由编解码器自动注入协议版本
+func (m *LocationBatchMessage) setVersion2019(is2019 bool) {
+	if is2019 {
+		m.Version = Version808_2019
+	} else {
+		m.Version = Version808_2013
+	}
+}
 
 func (m *LocationBatchMessage) Marshal() ([]byte, error) {
 	buf := make([]byte, 0, 256)

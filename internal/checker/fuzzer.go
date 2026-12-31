@@ -1,6 +1,7 @@
 package checker
 
 import (
+	"encoding/hex"
 	"fmt"
 	"math/rand"
 	"sync"
@@ -9,6 +10,9 @@ import (
 	"github.com/suoten/jt-simulate/pkg/codec/jt808"
 	"github.com/suoten/jt-simulate/pkg/types"
 )
+
+// hexChars 合法十六进制字符集（BUG-05：修复原实现生成 A-P 非法字符的问题）
+const hexChars = "0123456789ABCDEF"
 
 // FuzzCase Fuzz测试用例
 type FuzzCase struct {
@@ -20,10 +24,10 @@ type FuzzCase struct {
 
 // FuzzResult Fuzz测试结果
 type FuzzResult struct {
-	TotalCases   int           `json:"total_cases"`
-	CrashCases   int           `json:"crash_cases"`
-	ErrorCases   int           `json:"error_cases"`
-	SuccessCases int           `json:"success_cases"`
+	TotalCases   int              `json:"total_cases"`
+	CrashCases   int              `json:"crash_cases"`
+	ErrorCases   int              `json:"error_cases"`
+	SuccessCases int              `json:"success_cases"`
 	Cases        []FuzzCaseResult `json:"cases"`
 }
 
@@ -68,7 +72,7 @@ func (f *Fuzzer) GenerateCases() []FuzzCase {
 	})
 	cases = append(cases, FuzzCase{
 		Name: "超长帧", Category: "overflow",
-		Description: "超过最大帧长的帧", Hex: "7E" + randomHex(2048) + "7E",
+		Description: "超过最大帧长的帧", Hex: "7E" + randomHex(f.rng, 2048) + "7E",
 	})
 
 	// 2. 畸形消息
@@ -112,7 +116,7 @@ func (f *Fuzzer) GenerateCases() []FuzzCase {
 	return cases
 }
 
-// Run 执行Fuzz测试
+// Run 执行Fuzz测试（单条用例外层捕获 panic，解码器崩溃不会拖垮整个服务）
 func (f *Fuzzer) Run() *FuzzResult {
 	f.rngMu.Lock()
 	defer f.rngMu.Unlock()
@@ -126,22 +130,38 @@ func (f *Fuzzer) Run() *FuzzResult {
 			Hex:      c.Hex,
 		}
 
-		// 尝试解码
-		hexStr := c.Hex
-		// 替换XX为随机字节
-		for i := 0; i < len(hexStr); i++ {
-			if hexStr[i] == 'X' {
-				hexStr = hexStr[:i] + fmt.Sprintf("%x", f.rng.Intn(16)) + hexStr[i+1:]
-			}
-		}
+		res, errMsg := func() (res string, errMsg string) {
+			// 捕获解码过程中的 panic：统计为 crash 用例而非进程崩溃
+			defer func() {
+				if rec := recover(); rec != nil {
+					res = "crash"
+					errMsg = fmt.Sprintf("panic: %v", rec)
+				}
+			}()
 
-		_, err := f.decodeHex(hexStr)
-		if err == nil {
-			r.Result = "success"
+			hexStr := c.Hex
+			// 替换XX为随机字节
+			for i := 0; i < len(hexStr); i++ {
+				if hexStr[i] == 'X' {
+					hexStr = hexStr[:i] + fmt.Sprintf("%x", f.rng.Intn(16)) + hexStr[i+1:]
+				}
+			}
+
+			_, err := f.decodeHex(hexStr)
+			if err == nil {
+				return "success", ""
+			}
+			return "error", err.Error()
+		}()
+
+		r.Result = res
+		r.Error = errMsg
+		switch res {
+		case "success":
 			result.SuccessCases++
-		} else {
-			r.Result = "error"
-			r.Error = err.Error()
+		case "crash":
+			result.CrashCases++
+		default:
 			result.ErrorCases++
 		}
 
@@ -157,20 +177,10 @@ func (f *Fuzzer) decodeHex(hexStr string) (*types.Message, error) {
 		return nil, fmt.Errorf("hex too short")
 	}
 
-	// 简单解析
-	if len(hexStr)%2 != 0 {
-		return nil, fmt.Errorf("odd hex length")
-	}
-
-	// 尝试解码
-	data := make([]byte, len(hexStr)/2)
-	for i := 0; i < len(data); i++ {
-		var b byte
-		_, err := fmt.Sscanf(hexStr[i*2:i*2+2], "%x", &b)
-		if err != nil {
-			return nil, fmt.Errorf("hex decode error at %d: %w", i, err)
-		}
-		data[i] = b
+	// 标准库严格解码：非法字符直接报错（替代原 fmt.Sscanf 逐字节解析）
+	data, err := hex.DecodeString(hexStr)
+	if err != nil {
+		return nil, fmt.Errorf("hex decode error: %w", err)
 	}
 
 	if len(data) < 2 || data[0] != 0x7E || data[len(data)-1] != 0x7E {
@@ -185,24 +195,28 @@ func (f *Fuzzer) decodeHex(hexStr string) (*types.Message, error) {
 	return msg, nil
 }
 
-// mutateHex 随机突变hex字符串
+// mutateHex 随机突变hex字符串（替换为合法 hex 字符）
 func mutateHex(hexStr string, rng *rand.Rand) string {
 	bytes := []byte(hexStr)
 	mutations := rng.Intn(3) + 1
 	for i := 0; i < mutations; i++ {
 		pos := rng.Intn(len(bytes))
-		if bytes[pos] >= '0' && bytes[pos] <= '9' || bytes[pos] >= 'A' && bytes[pos] <= 'F' || bytes[pos] >= 'a' && bytes[pos] <= 'f' {
-			bytes[pos] = byte('0' + rng.Intn(10))
+		if isHexChar(bytes[pos]) {
+			bytes[pos] = hexChars[rng.Intn(16)]
 		}
 	}
 	return string(bytes)
 }
 
-// randomHex 生成随机hex字符串
-func randomHex(n int) string {
+// randomHex 生成随机 hex 字符串（仅 0-9A-F，BUG-05）
+func randomHex(rng *rand.Rand, n int) string {
 	bytes := make([]byte, n)
 	for i := range bytes {
-		bytes[i] = byte('A' + rand.Intn(16))
+		bytes[i] = hexChars[rng.Intn(16)]
 	}
 	return string(bytes)
+}
+
+func isHexChar(b byte) bool {
+	return b >= '0' && b <= '9' || b >= 'A' && b <= 'F' || b >= 'a' && b <= 'f'
 }

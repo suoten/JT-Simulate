@@ -53,7 +53,7 @@ type TargetConfig struct {
 
 // DefaultConfig 返回默认配置
 func DefaultConfig() *Config {
-	homeDir, _ := os.UserHomeDir()
+	homeDir, _ := os.UserHomeDir() // ARCH-02：os.UserHomeDir 兼容 Windows（原 os.Getenv("HOME") 在 Windows 下为空）
 	dataDir := filepath.Join(homeDir, ".jt-simulate")
 
 	return &Config{
@@ -69,8 +69,8 @@ func DefaultConfig() *Config {
 			Dir:    filepath.Join(dataDir, "logs"),
 		},
 		Storage: StorageConfig{
-			Type: "sqlite",
-			Path: filepath.Join(dataDir, "jt-simulate.db"),
+			Type: "json", // 与引擎实际实现一致（JSON 文件存储）
+			Path: "data/devices.json",
 		},
 		Simulator: SimulatorConfig{
 			DefaultProtocol: "jt808",
@@ -102,7 +102,8 @@ func Load(configPath string) (*Config, error) {
 		v.SetConfigName("config")
 		v.AddConfigPath(".")
 		v.AddConfigPath("./configs")
-		v.AddConfigPath(filepath.Join(os.Getenv("HOME"), ".jt-simulate"))
+		userDir, _ := os.UserHomeDir()
+		v.AddConfigPath(filepath.Join(userDir, ".jt-simulate"))
 	}
 
 	// 设置默认值

@@ -403,6 +403,9 @@ func TestJT1078_RoundTrip_RealtimeAVReq(t *testing.T) {
 		LogicalCh:  1,
 		DataType:   0,
 		StreamType: 0,
+		ServerIP:   "192.168.1.100",
+		TCPPort:    30001,
+		UDPPort:    30002,
 	}
 	header := &types.MessageHeader{
 		MsgID: jt1078.MsgIDRealtimeAVReq, Phone: "13800138000", SeqNum: 1,
@@ -507,7 +510,10 @@ func TestGBT32960_RoundTrip_VehicleLogin(t *testing.T) {
 	vin := "LSGAB52A7DF123456"
 	loginTime := "230923123456"
 	iccid := "12345678901234567890"
-	data := gbt32960.EncodeVehicleLogin(vin, loginTime, iccid, 1)
+	data, err := gbt32960.EncodeVehicleLogin(vin, loginTime, iccid, 1)
+	if err != nil {
+		t.Fatalf("encode failed: %v", err)
+	}
 	t.Logf("encoded: %s", hex.EncodeToString(data))
 
 	pkt, err := gbt32960.Decode(data)
@@ -524,7 +530,10 @@ func TestGBT32960_RoundTrip_VehicleLogin(t *testing.T) {
 
 func TestGBT32960_RoundTrip_Heartbeat(t *testing.T) {
 	vin := "LSGAB52A7DF123456"
-	data := gbt32960.EncodeHeartbeat(vin)
+	data, err := gbt32960.EncodeHeartbeat(vin)
+	if err != nil {
+		t.Fatalf("encode failed: %v", err)
+	}
 	pkt, err := gbt32960.Decode(data)
 	if err != nil {
 		t.Fatalf("decode failed: %v", err)
@@ -536,7 +545,10 @@ func TestGBT32960_RoundTrip_Heartbeat(t *testing.T) {
 
 func TestGBT32960_RoundTrip_VehicleLogout(t *testing.T) {
 	vin := "LSGAB52A7DF123456"
-	data := gbt32960.EncodeVehicleLogout(vin, "230923123456", 1)
+	data, err := gbt32960.EncodeVehicleLogout(vin, "230923123456", 1)
+	if err != nil {
+		t.Fatalf("encode failed: %v", err)
+	}
 	pkt, err := gbt32960.Decode(data)
 	if err != nil {
 		t.Fatalf("decode failed: %v", err)
@@ -549,19 +561,21 @@ func TestGBT32960_RoundTrip_VehicleLogout(t *testing.T) {
 func TestGBT32960_RoundTrip_RealtimeInfo(t *testing.T) {
 	vin := "LSGAB52A7DF123456"
 	vehData := &gbt32960.VehicleData{
-		Status: 0x01, ChargeStatus: 0x01, Mode: 0x01, Speed: 600,
-		TotalMileage: 100000, Voltage: 35000, Current: 5000, SOC: 80,
-		DCDCStatus: 0x01, Shift: 0x02, Resistance: 500,
+		Status: 0x01, ChargeStatus: 0x03, Mode: 0x01, Speed: 600,
+		TotalMileage: 100000, Voltage: 4200, Current: 10500, SOC: 80,
+		DCDCStatus: 0x01, Shift: 0x02, Resistance: 500, AccelPedal: 20,
 	}
 	posData := &gbt32960.PositionData{
 		LocStatus: 0x00, Lat: 22543210, Lon: 113945678,
-		Altitude: 500, Direction: 180, Speed: 600,
 	}
 	items := []gbt32960.RealtimeDataItem{
 		{Type: gbt32960.DataItemVehicle, Data: gbt32960.EncodeVehicleData(vehData)},
 		{Type: gbt32960.DataItemPosition, Data: gbt32960.EncodePositionData(posData)},
 	}
-	data := gbt32960.EncodeRealtimeInfo(vin, "230923123456", 1, items)
+	data, err := gbt32960.EncodeRealtimeInfo(vin, "230923123456", 1, items)
+	if err != nil {
+		t.Fatalf("encode failed: %v", err)
+	}
 	pkt, err := gbt32960.Decode(data)
 	if err != nil {
 		t.Fatalf("decode failed: %v", err)
@@ -572,7 +586,10 @@ func TestGBT32960_RoundTrip_RealtimeInfo(t *testing.T) {
 }
 
 func TestGBT32960_RoundTrip_PlatformLogin(t *testing.T) {
-	data := gbt32960.EncodePlatformLogin("PLATFORM01", "230923123456", "password123", "encryptkey1234567")
+	data, err := gbt32960.EncodePlatformLogin("PLATFORM01", "230923123456", "password123", "encryptkey1234567")
+	if err != nil {
+		t.Fatalf("encode failed: %v", err)
+	}
 	pkt, err := gbt32960.Decode(data)
 	if err != nil {
 		t.Fatalf("decode failed: %v", err)

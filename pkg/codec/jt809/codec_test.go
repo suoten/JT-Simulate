@@ -144,9 +144,21 @@ func TestEncodeWithBody(t *testing.T) {
 	t.Logf("2011 location hex: %s", hex.EncodeToString(data2011))
 	t.Logf("2019 location hex: %s", hex.EncodeToString(data2019))
 
-	// 长度差 = 8（头长度差异：30-22=8）
-	if len(data2019)-len(data2011) != 8 {
-		t.Errorf("length diff = %d, want 8", len(data2019)-len(data2011))
+	// 长度差 = 8（头长度差异：30-22=8）；
+	// CRC/MsgLength 变化可能恰好引入转义字节，故先反转义再比较
+	unescapeLen := func(frame []byte) int {
+		n := 0
+		for i := 0; i < len(frame); i++ {
+			n++
+			if (frame[i] == 0x5A || frame[i] == 0x5E) && i+1 < len(frame) &&
+				(frame[i+1] == 0x01 || frame[i+1] == 0x02) {
+				i++
+			}
+		}
+		return n - 2 // 去掉首尾标记
+	}
+	if d := unescapeLen(data2019) - unescapeLen(data2011); d != 8 {
+		t.Errorf("unescaped length diff = %d, want 8", d)
 	}
 
 	// 解码验证

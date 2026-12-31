@@ -25,11 +25,15 @@ RUN CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o jt-simulate .
 ARG IMAGE_MIRROR=""
 FROM ${IMAGE_MIRROR}alpine:latest
 
-RUN apk --no-cache add ca-certificates tzdata
+RUN apk --no-cache add ca-certificates tzdata \
+    && addgroup -S appuser && adduser -S appuser -G appuser
 ENV TZ=Asia/Shanghai
 WORKDIR /app
 COPY --from=builder /app/jt-simulate .
 COPY configs/ ./configs/
 COPY data/ ./data/
+# SEC-07：以非 root 运行容器（data 目录需可写以持久化设备/轨迹）
+RUN chown -R appuser:appuser /app
+USER appuser
 EXPOSE 8095
 CMD ["./jt-simulate", "serve"]

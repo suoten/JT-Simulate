@@ -3,7 +3,8 @@ package jt905
 import (
 	"encoding/binary"
 	"fmt"
-	"math"
+
+	"github.com/suoten/jt-simulate/pkg/codec/charset"
 )
 
 // TaxiOperateMessage 0x0B01 运营数据上报
@@ -26,7 +27,8 @@ func (m *TaxiOperateMessage) MsgID() uint16 { return MsgIDTaxiOperate }
 func (m *TaxiOperateMessage) Marshal() ([]byte, error) {
 	buf := make([]byte, 0, 60)
 	buf = append(buf, m.VehicleColor)
-	plate := []byte(m.VehiclePlate)
+	// 车牌按 GBK 编码（此前直接写 UTF-8 导致标准平台解析乱码，见 PROTO-12）
+	plate := charset.GBKEncode(m.VehiclePlate)
 	for len(plate) < 21 {
 		plate = append(plate, 0)
 	}
@@ -44,20 +46,21 @@ func (m *TaxiOperateMessage) Marshal() ([]byte, error) {
 		}
 	}
 
+	// 坐标按 int32 补码编码保留南纬/西经符号（此前 math.Abs 丢失半球信息）
 	latBytes := make([]byte, 4)
-	binary.BigEndian.PutUint32(latBytes, uint32(math.Abs(m.GetOnLat)*1000000))
+	charset.PutCoordBE(latBytes, m.GetOnLat)
 	buf = append(buf, latBytes...)
 
 	lonBytes := make([]byte, 4)
-	binary.BigEndian.PutUint32(lonBytes, uint32(math.Abs(m.GetOnLon)*1000000))
+	charset.PutCoordBE(lonBytes, m.GetOnLon)
 	buf = append(buf, lonBytes...)
 
 	latOffBytes := make([]byte, 4)
-	binary.BigEndian.PutUint32(latOffBytes, uint32(math.Abs(m.GetOffLat)*1000000))
+	charset.PutCoordBE(latOffBytes, m.GetOffLat)
 	buf = append(buf, latOffBytes...)
 
 	lonOffBytes := make([]byte, 4)
-	binary.BigEndian.PutUint32(lonOffBytes, uint32(math.Abs(m.GetOffLon)*1000000))
+	charset.PutCoordBE(lonOffBytes, m.GetOffLon)
 	buf = append(buf, lonOffBytes...)
 
 	distBytes := make([]byte, 4)
@@ -83,7 +86,7 @@ func (m *TaxiOperateMessage) Unmarshal(data []byte) error {
 	for len(plate) > 0 && plate[len(plate)-1] == 0 {
 		plate = plate[:len(plate)-1]
 	}
-	m.VehiclePlate = string(plate)
+	m.VehiclePlate = charset.GBKDecode(plate)
 	m.OperateType = data[22]
 
 	decodeBCD := func(offset int) string {
@@ -96,10 +99,10 @@ func (m *TaxiOperateMessage) Unmarshal(data []byte) error {
 	}
 	m.GetOnTime = decodeBCD(23)
 	m.GetOffTime = decodeBCD(29)
-	m.GetOnLat = float64(binary.BigEndian.Uint32(data[35:39])) / 1000000.0
-	m.GetOnLon = float64(binary.BigEndian.Uint32(data[39:43])) / 1000000.0
-	m.GetOffLat = float64(binary.BigEndian.Uint32(data[43:47])) / 1000000.0
-	m.GetOffLon = float64(binary.BigEndian.Uint32(data[47:51])) / 1000000.0
+	m.GetOnLat = charset.CoordFromBytes(data[35:39])
+	m.GetOnLon = charset.CoordFromBytes(data[39:43])
+	m.GetOffLat = charset.CoordFromBytes(data[43:47])
+	m.GetOffLon = charset.CoordFromBytes(data[47:51])
 	if len(data) >= 59 {
 		m.Distance = binary.BigEndian.Uint32(data[51:55])
 		m.Amount = binary.BigEndian.Uint32(data[55:59])

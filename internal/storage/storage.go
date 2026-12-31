@@ -1,6 +1,8 @@
 package storage
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -32,26 +34,53 @@ func New(path string) *JSONStorage {
 	return &JSONStorage{path: path}
 }
 
-// JSONStorage JSON 文件持久化（原子写入 + 自动备份）
+// JSONStorage JSON 文件持久化（原子写入 + 备份轮转）
+//
+// 备份策略（BUG-03 修复）：
+//   - SaveDevices 每次 rename 覆盖主文件前，先把「上一版完好主文件」轮转为 .bak；
+//   - LoadDevices 发现主文件损坏时，将损坏内容另存为 .corrupt.<时间戳> 供排查，
+//     绝不用损坏数据覆盖唯一完好的 .bak。
 type JSONStorage struct {
-	mu   sync.RWMutex
-	path string
+	mu        sync.RWMutex
+	path      string
+	lastWrite string // 上次写入内容的 SHA-256（hex），用于跳过无变化落盘
 }
 
-// SaveDevices 保存设备列表（原子写入：先写临时文件再 rename，避免写入中途崩溃导致数据损坏）
+// SaveDevices 保存设备列表（紧凑 JSON + 原子写入：先写临时文件再 rename，PERF-06）
 func (s *JSONStorage) SaveDevices(devices []*base.DeviceConfig) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	data, err := json.MarshalIndent(devices, "", "  ")
+	// 紧凑序列化：设备量大时体积与耗时均显著低于 MarshalIndent（PERF-06）
+	data, err := json.Marshal(devices)
 	if err != nil {
 		return fmt.Errorf("marshal devices: %w", err)
 	}
 
+	sum := sha256.Sum256(data)
+	sumHex := hex.EncodeToString(sum[:])
+	if sumHex == s.lastWrite {
+		return nil // 内容无变化，跳过落盘
+	}
+
+	// 轮转：rename 覆盖前把当前完好主文件备份为 .bak
+	if old, err := os.ReadFile(s.path); err == nil {
+		_ = os.WriteFile(s.path+".bak", old, 0644)
+	}
+
 	// 原子写入：先写到临时文件，然后 rename
 	tmpPath := s.path + ".tmp"
-	if err := os.WriteFile(tmpPath, data, 0644); err != nil {
+	f, err := os.OpenFile(tmpPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0644)
+	if err != nil {
 		return fmt.Errorf("write tmp file: %w", err)
+	}
+	if _, err := f.Write(data); err != nil {
+		f.Close()
+		return fmt.Errorf("write tmp data: %w", err)
+	}
+	_ = f.Sync() // 落盘后再 rename，降低断电丢数据风险
+	if err := f.Close(); err != nil {
+		return fmt.Errorf("close tmp file: %w", err)
 	}
 
 	// 在 Windows 上 rename 目标文件已存在时会覆盖，但需要先确保目标目录存在
@@ -62,6 +91,7 @@ func (s *JSONStorage) SaveDevices(devices []*base.DeviceConfig) error {
 		}
 	}
 
+	s.lastWrite = sumHex
 	return nil
 }
 
@@ -80,44 +110,46 @@ func (s *JSONStorage) LoadDevices() ([]*base.DeviceConfig, error) {
 
 	var devices []*base.DeviceConfig
 	if err := json.Unmarshal(data, &devices); err != nil {
-		// 主文件损坏，尝试从备份恢复
+		// 主文件损坏：先留档损坏文件（BUG-03），再尝试从备份恢复
 		logger.Warn("设备文件解析失败，尝试从备份恢复", "path", s.path, "error", err)
+		corruptPath := fmt.Sprintf("%s.corrupt.%s", s.path, time.Now().Format("20060102-150405"))
+		_ = os.WriteFile(corruptPath, data, 0644)
+		logger.Warn("损坏的设备文件已另存留档", "path", corruptPath)
+
 		backupPath := s.path + ".bak"
 		backupData, backupErr := os.ReadFile(backupPath)
 		if backupErr == nil {
 			if json.Unmarshal(backupData, &devices) == nil {
 				logger.Info("从备份恢复设备列表成功", "count", len(devices))
-				// 恢复后异步写回主文件（不持有锁，避免锁升级死锁）
-				go s.writeBackup(data)
-				go s.writeBackupToMain(backupData)
+				// 同步写回主文件（保证退出前恢复生效）；.bak 保持完好原样，不被损坏数据覆盖
+				if werr := s.writeAtomic(backupData); werr != nil {
+					logger.Warn("恢复数据写回主文件失败", "error", werr)
+				}
 				return devices, nil
 			}
 		}
 		return nil, fmt.Errorf("unmarshal devices: %w", err)
 	}
 
-	// 加载成功后异步创建备份（不持有锁）
-	go s.writeBackup(data)
-
 	return devices, nil
 }
 
-// writeBackup 异步创建备份文件（独立获取锁）
-func (s *JSONStorage) writeBackup(data []byte) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	_ = os.WriteFile(s.path+".bak", data, 0644)
-}
-
-// writeBackupToMain 异步将备份数据写回主文件（与 SaveDevices 相同的 tmp+rename 原子写）
-func (s *JSONStorage) writeBackupToMain(data []byte) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+// writeAtomic 在持锁或未持锁场景下均可调用的原子写（调用方需保证并发安全）
+func (s *JSONStorage) writeAtomic(data []byte) error {
 	tmpPath := s.path + ".tmp"
-	if err := os.WriteFile(tmpPath, data, 0644); err != nil {
-		return
+	f, err := os.OpenFile(tmpPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0644)
+	if err != nil {
+		return err
 	}
-	_ = os.Rename(tmpPath, s.path)
+	if _, err := f.Write(data); err != nil {
+		f.Close()
+		return err
+	}
+	_ = f.Sync()
+	if err := f.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmpPath, s.path)
 }
 
 // Clear 清空存储
@@ -132,13 +164,15 @@ func (s *JSONStorage) Clear() error {
 	return nil
 }
 
-// SaveDebounced 防抖保存（短时间内多次调用只保存最后一次）
+// SaveDebounced 防抖保存（短时间内多次调用只保存最后一次；带 maxWait 兜底防饿死）
 type debouncedStorage struct {
 	inner    Storage
 	mu       sync.Mutex
 	timer    *time.Timer
+	maxTimer *time.Timer
 	pending  []*base.DeviceConfig
 	delay    time.Duration
+	maxWait  time.Duration
 	flushing bool
 	// writeMu 串行化对 inner 的实际写入（flush 与 Flush 两条路径共用），
 	// 保证"先拿走的新数据不会先落盘、后落盘的旧数据覆盖新数据"
@@ -151,12 +185,13 @@ func NewDebounced(inner Storage, delay time.Duration) Storage {
 		delay = 2 * time.Second
 	}
 	return &debouncedStorage{
-		inner: inner,
-		delay: delay,
+		inner:   inner,
+		delay:   delay,
+		maxWait: 10 * time.Second, // PERF-06：持续写入时最多延迟 10s 必须落盘
 	}
 }
 
-// SaveDevices 延迟保存（防抖）
+// SaveDevices 延迟保存（防抖 + maxWait 兜底）
 func (d *debouncedStorage) SaveDevices(devices []*base.DeviceConfig) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -169,6 +204,18 @@ func (d *debouncedStorage) SaveDevices(devices []*base.DeviceConfig) error {
 	d.timer = time.AfterFunc(d.delay, func() {
 		d.flush()
 	})
+	// maxWait：若持续重置防抖导致永不落盘，由兜底定时器强制落盘
+	if d.maxTimer == nil {
+		d.maxTimer = time.AfterFunc(d.maxWait, func() {
+			d.mu.Lock()
+			if d.timer != nil {
+				d.timer.Stop()
+				d.timer = nil
+			}
+			d.mu.Unlock()
+			d.flush()
+		})
+	}
 	return nil
 }
 
@@ -184,6 +231,10 @@ func (d *debouncedStorage) flush() {
 		devices := d.pending
 		d.pending = nil
 		d.flushing = true
+		if d.maxTimer != nil {
+			d.maxTimer.Stop()
+			d.maxTimer = nil
+		}
 		d.mu.Unlock()
 
 		d.writeMu.Lock()
@@ -210,6 +261,10 @@ func (d *debouncedStorage) Flush() error {
 		d.timer.Stop()
 		d.timer = nil
 	}
+	if d.maxTimer != nil {
+		d.maxTimer.Stop()
+		d.maxTimer = nil
+	}
 	if d.pending == nil {
 		d.mu.Unlock()
 		return nil
@@ -233,6 +288,9 @@ func (d *debouncedStorage) Clear() error {
 	d.mu.Lock()
 	if d.timer != nil {
 		d.timer.Stop()
+	}
+	if d.maxTimer != nil {
+		d.maxTimer.Stop()
 	}
 	d.pending = nil
 	d.mu.Unlock()

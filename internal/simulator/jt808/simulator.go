@@ -228,30 +228,25 @@ func (s *Simulator) autoRespond(msg *types.Message) {
 		respHeader.MsgID = jt808.MsgIDLocation
 		now := time.Now()
 		body := &jt808.LocationMessage{
-			Latitude:  s.CurLat(),
-			Longitude: s.CurLon(),
-			Altitude:  5000,
-			Speed:     uint16(s.CurSpeed() * 10),
-			Direction: s.CurDir(),
-			Time:      now.Format("060102150405"),
+			// 默认置位 ACC 开(Bit0) + 已定位(Bit1)，平台不再判定为"未定位/熄火"（PROTO-05）
+			StatusFlag: defaultStatusFlag,
+			Latitude:   s.CurLat(),
+			Longitude:  s.CurLon(),
+			Altitude:   defaultAltitude,
+			Speed:      uint16(s.CurSpeed() * 10),
+			Direction:  s.CurDir(),
+			Time:       now.Format("060102150405"),
 		}
 		s.sendResp(respHeader, body)
 
-	case jt808.MsgIDCommand: // 0x8103 设置参数——回复设置参数应答
-		respHeader.MsgID = jt808.MsgIDCommandResp
-		if cmd, ok := msg.Body.(*jt808.CommandMessage); ok {
-			var paramIDs []uint32
-			for _, p := range cmd.Params {
-				paramIDs = append(paramIDs, p.ParamID)
-			}
-			body := &jt808.CommandRespMessage{
-				RespSeqNum: msg.Header.SeqNum,
-				Result:     0,
-				ParamCount: byte(len(paramIDs)),
-				Params:     paramIDs,
-			}
-			s.sendResp(respHeader, body)
+	case jt808.MsgIDCommand: // 0x8103 设置参数——按国标回复 0x0001 终端通用应答（PROTO-07）
+		respHeader.MsgID = jt808.MsgIDTerminalGeneralResp
+		body := &jt808.TerminalGeneralRespMessage{
+			RespSeqNum: msg.Header.SeqNum,
+			RespMsgID:  msg.Header.MsgID,
+			Result:     0,
 		}
+		s.sendResp(respHeader, body)
 
 	case jt808.MsgIDParamQuery: // 0x8104 查询参数——回复参数查询应答
 		respHeader.MsgID = jt808.MsgIDParamResp
@@ -348,6 +343,7 @@ func (s *Simulator) sendRegister() error {
 		TerminalID:    cfg.TerminalID,
 		PlateColor:    cfg.PlateColor,
 		PlateNumber:   cfg.Plate,
+		VIN:           cfg.VIN, // 无牌车（PlateColor=0）时写入 17 字节 VIN（PROTO-03）
 	}
 
 	data, err := s.codec.Encode(header, body)
@@ -437,12 +433,13 @@ func (s *Simulator) sendLocation() error {
 	now := time.Now()
 
 	body := &jt808.LocationMessage{
-		Latitude:  s.CurLat(),
-		Longitude: s.CurLon(),
-		Altitude:  5000,
-		Speed:     uint16(s.CurSpeed() * 10), // 单位0.1km/h
-		Direction: s.CurDir(),
-		Time:      now.Format("060102150405"),
+		StatusFlag: defaultStatusFlag, // ACC 开 + 已定位（PROTO-05）
+		Latitude:   s.CurLat(),
+		Longitude:  s.CurLon(),
+		Altitude:   defaultAltitude,
+		Speed:      uint16(s.CurSpeed() * 10), // 单位0.1km/h
+		Direction:  s.CurDir(),
+		Time:       now.Format("060102150405"),
 	}
 
 	data, err := s.codec.Encode(header, body)
@@ -466,12 +463,13 @@ func (s *Simulator) SendLocation(lat, lon float64, speed, direction uint16) erro
 
 	now := time.Now()
 	body := &jt808.LocationMessage{
-		Latitude:  lat,
-		Longitude: lon,
-		Altitude:  5000,
-		Speed:     speed,
-		Direction: direction,
-		Time:      now.Format("060102150405"),
+		StatusFlag: defaultStatusFlag,
+		Latitude:   lat,
+		Longitude:  lon,
+		Altitude:   defaultAltitude,
+		Speed:      speed,
+		Direction:  direction,
+		Time:       now.Format("060102150405"),
 	}
 
 	data, err := s.codec.Encode(header, body)
@@ -482,8 +480,27 @@ func (s *Simulator) SendLocation(lat, lon float64, speed, direction uint16) erro
 	return s.Send(data)
 }
 
-// SendAlarm 发送报警（通过0x0200位置上报的AlarmFlag传递报警信息）
-func (s *Simulator) SendAlarm(alarmFlag uint16) error {
+// JT/T 808 表18 标准报警位（PROTO-04）
+const (
+	AlarmEmergency uint32 = 1 << 0 // Bit0 紧急报警
+	AlarmOverspeed uint32 = 1 << 1 // Bit1 超速报警
+	AlarmFatigue   uint32 = 1 << 2 // Bit2 疲劳驾驶
+)
+
+// 默认 0x0200 状态标志：Bit0 ACC 开 + Bit1 已定位（PROTO-05）
+const DefaultStatusFlag uint32 = 0x00000003
+
+// 默认海拔（米）：北京坐标配 5000 米明显失真，改为常见市区海拔
+const DefaultAltitude uint16 = 50
+
+// 内部引用导出常量（保持既有调用点兼容）
+const (
+	defaultStatusFlag = DefaultStatusFlag
+	defaultAltitude   = DefaultAltitude
+)
+
+// SendAlarm 发送报警（通过0x0200位置上报的AlarmFlag传递报警信息，uint32 支持高16位报警）
+func (s *Simulator) SendAlarm(alarmFlag uint32) error {
 	cfg := s.Config()
 	header := &types.MessageHeader{
 		MsgID:       jt808.MsgIDLocation,
@@ -495,10 +512,11 @@ func (s *Simulator) SendAlarm(alarmFlag uint16) error {
 
 	now := time.Now()
 	body := &jt808.LocationMessage{
-		AlarmFlag:  uint32(alarmFlag),
+		AlarmFlag:  alarmFlag,
+		StatusFlag: defaultStatusFlag,
 		Latitude:   s.CurLat(),
 		Longitude:  s.CurLon(),
-		Altitude:   5000,
+		Altitude:   defaultAltitude,
 		Speed:      uint16(s.CurSpeed() * 10),
 		Direction:  s.CurDir(),
 		Time:       now.Format("060102150405"),

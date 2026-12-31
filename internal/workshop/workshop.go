@@ -588,42 +588,64 @@ func (w *Workshop) encodeGBT32960(msgID uint16, req *EncodeRequest) *EncodeRespo
 		if iccid == "" {
 			iccid = "12345678901234567890"
 		}
-		data := gbt32960.EncodeVehicleLogin(vin, now, iccid, 1)
+		data, err := gbt32960.EncodeVehicleLogin(vin, now, iccid, 1)
+		if err != nil {
+			return &EncodeResponse{Success: false, Error: err.Error()}
+		}
 		return &EncodeResponse{Hex: strings.ToUpper(hex.EncodeToString(data)), Success: true}
 	case gbt32960.MsgTypeHeartbeat:
-		data := gbt32960.EncodeHeartbeat(vin)
+		data, err := gbt32960.EncodeHeartbeat(vin)
+		if err != nil {
+			return &EncodeResponse{Success: false, Error: err.Error()}
+		}
 		return &EncodeResponse{Hex: strings.ToUpper(hex.EncodeToString(data)), Success: true}
 	case gbt32960.MsgTypeVehicleLogout:
-		data := gbt32960.EncodeVehicleLogout(vin, now, 1)
+		data, err := gbt32960.EncodeVehicleLogout(vin, now, 1)
+		if err != nil {
+			return &EncodeResponse{Success: false, Error: err.Error()}
+		}
 		return &EncodeResponse{Hex: strings.ToUpper(hex.EncodeToString(data)), Success: true}
 	case gbt32960.MsgTypeRealtimeInfo:
+		// 整车电气参数按行车放电工况设置（420V / 50A 放电），与行驶状态自洽
 		vehData := &gbt32960.VehicleData{
-			Status: 0x01, ChargeStatus: 0x01, Mode: 0x01, Speed: sp,
-			TotalMileage: 100000, Voltage: 35000, Current: 5000, SOC: 80,
+			Status: 0x01, ChargeStatus: 0x03, Mode: 0x01, Speed: sp,
+			TotalMileage: 100000, Voltage: 4200, Current: 10500, SOC: 80,
 			DCDCStatus: 0x01, Shift: 0x02, Resistance: 500,
+			AccelPedal: 20, BrakePedal: 0,
 		}
 		posData := &gbt32960.PositionData{
 			LocStatus: 0x00, Lat: int32(lat * 1000000), Lon: int32(lon * 1000000),
-			Altitude: 500, Direction: uint16(getInt(req.Fields, "direction")), Speed: sp,
 		}
 		items := []gbt32960.RealtimeDataItem{
 			{Type: gbt32960.DataItemVehicle, Data: gbt32960.EncodeVehicleData(vehData)},
 			{Type: gbt32960.DataItemPosition, Data: gbt32960.EncodePositionData(posData)},
 		}
-		data := gbt32960.EncodeRealtimeInfo(vin, now, 1, items)
+		data, err := gbt32960.EncodeRealtimeInfo(vin, now, 1, items)
+		if err != nil {
+			return &EncodeResponse{Success: false, Error: err.Error()}
+		}
 		return &EncodeResponse{Hex: strings.ToUpper(hex.EncodeToString(data)), Success: true}
 	case gbt32960.MsgTypePlatformLogin:
-		data := gbt32960.EncodePlatformLogin(
+		data, err := gbt32960.EncodePlatformLogin(
 			getString(req.Fields, "platform_id"), now,
 			getString(req.Fields, "password"), getString(req.Fields, "encrypt_key"),
 		)
+		if err != nil {
+			return &EncodeResponse{Success: false, Error: err.Error()}
+		}
 		return &EncodeResponse{Hex: strings.ToUpper(hex.EncodeToString(data)), Success: true}
 	case gbt32960.MsgTypeCheckResp:
-		data := gbt32960.EncodeCheckResp(vin, byte(getInt(req.Fields, "cmd_flag")), now, 1, getByte(req.Fields, "result"))
+		data, err := gbt32960.EncodeCheckResp(vin, byte(getInt(req.Fields, "cmd_flag")), now, 1, getByte(req.Fields, "result"))
+		if err != nil {
+			return &EncodeResponse{Success: false, Error: err.Error()}
+		}
 		return &EncodeResponse{Hex: strings.ToUpper(hex.EncodeToString(data)), Success: true}
 	default:
 		h := &gbt32960.Header{StartChar: 0x23, CmdFlag: byte(msgID), RespFlag: 0xFE, VIN: vin, EncryptType: 0x01}
-		data := gbt32960.Encode(h, nil)
+		data, err := gbt32960.Encode(h, nil)
+		if err != nil {
+			return &EncodeResponse{Success: false, Error: err.Error()}
+		}
 		return &EncodeResponse{Hex: strings.ToUpper(hex.EncodeToString(data)), Success: true}
 	}
 }
@@ -968,8 +990,43 @@ func getInt(m map[string]interface{}, key string) int {
 	return 0
 }
 
-func getUint32(m map[string]interface{}, key string) uint32 { return uint32(getInt(m, key)) }
-func getByte(m map[string]interface{}, key string) byte     { return byte(getInt(m, key)) }
+// getUint32 安全取无符号整数字段（ARCH-07：经 uint64 中转钳位，
+// 避免 int64/负值经 int 截断产生意外值）
+func getUint32(m map[string]interface{}, key string) uint32 {
+	return uint64ToUint32(getUint64(m, key))
+}
+
+func getUint64(m map[string]interface{}, key string) uint64 {
+	if v, ok := m[key]; ok {
+		switch val := v.(type) {
+		case int:
+			if val < 0 {
+				return 0
+			}
+			return uint64(val)
+		case int64:
+			if val < 0 {
+				return 0
+			}
+			return uint64(val)
+		case float64:
+			if val < 0 || val > 18446744073709551615.0 {
+				return 0
+			}
+			return uint64(val)
+		}
+	}
+	return 0
+}
+
+func uint64ToUint32(v uint64) uint32 {
+	if v > 0xFFFFFFFF {
+		return 0xFFFFFFFF
+	}
+	return uint32(v)
+}
+
+func getByte(m map[string]interface{}, key string) byte { return byte(getUint64(m, key) & 0xFF) }
 
 func getFloat64(m map[string]interface{}, key string) float64 {
 	if v, ok := m[key]; ok {

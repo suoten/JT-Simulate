@@ -2,11 +2,14 @@ package main
 
 import (
 	"embed"
+	"encoding/json"
 	"fmt"
+	"io"
 	"io/fs"
 	"log/slog"
 	"net"
 	"os"
+	"path/filepath"
 
 	"github.com/spf13/cobra"
 	"github.com/suoten/jt-simulate/internal/api"
@@ -22,6 +25,9 @@ var frontendDist embed.FS
 var (
 	configPath string
 	version    = "1.0.0"
+
+	analyzeProtocol string
+	analyzeJSON     bool
 )
 
 func main() {
@@ -41,13 +47,15 @@ func main() {
 	}
 	rootCmd.AddCommand(serveCmd)
 
-	// analyze 子命令 — 分析报文
+	// analyze 子命令 — 分析报文（支持 --protocol 与 --json 输出，ARCH-05）
 	analyzeCmd := &cobra.Command{
 		Use:   "analyze [hex]",
 		Short: "分析报文",
 		Args:  cobra.ExactArgs(1),
 		Run:   runAnalyze,
 	}
+	analyzeCmd.Flags().StringVarP(&analyzeProtocol, "protocol", "p", "jt808", "协议: jt808/jt809/jt1078/gbt32960/jt905/jt1045/jt1253")
+	analyzeCmd.Flags().BoolVar(&analyzeJSON, "json", false, "以 JSON 格式输出（便于 jq 等工具联动）")
 	rootCmd.AddCommand(analyzeCmd)
 
 	// version 子命令
@@ -77,7 +85,7 @@ func getFrontendFS() fs.FS {
 	return distFS
 }
 
-// setupLogger 根据配置初始化日志
+// setupLogger 根据配置初始化日志（ARCH-02：支持 output=file 输出到文件）
 func setupLogger(cfg *config.LogConfig) {
 	level := slog.LevelInfo
 	switch cfg.Level {
@@ -89,12 +97,27 @@ func setupLogger(cfg *config.LogConfig) {
 		level = slog.LevelError
 	}
 
+	var out io.Writer = os.Stdout
+	if cfg.Output == "file" {
+		dir := cfg.Dir
+		if dir == "" {
+			dir = "logs"
+		}
+		if err := os.MkdirAll(dir, 0o755); err == nil {
+			path := filepath.Join(dir, "jt-simulate.log")
+			if f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644); err == nil {
+				out = f
+				fmt.Fprintf(os.Stderr, "日志输出到文件: %s\n", path)
+			}
+		}
+	}
+
 	var handler slog.Handler
 	opts := &slog.HandlerOptions{Level: level}
 	if cfg.Format == "json" {
-		handler = slog.NewJSONHandler(os.Stdout, opts)
+		handler = slog.NewJSONHandler(out, opts)
 	} else {
-		handler = slog.NewTextHandler(os.Stdout, opts)
+		handler = slog.NewTextHandler(out, opts)
 	}
 	logger.SetLogger(slog.New(handler))
 }
@@ -105,16 +128,26 @@ func runDesktop(cmd *cobra.Command, args []string) {
 	// 这里主动弹窗引导安装
 	ensureWebView2Runtime()
 
-	// 桌面模式使用默认配置
+	// 桌面模式：使用默认配置，支持 -c 配置文件（存在即读取，EASE-09）
 	cfg := config.DefaultConfig()
+	if configPath != "" {
+		if loaded, err := config.Load(configPath); err == nil {
+			cfg = loaded
+		} else {
+			logger.Warn("读取配置文件失败，使用默认配置", "path", configPath, "error", err)
+		}
+	}
 	setupLogger(&cfg.Log)
 
-	eng := engine.New()
+	eng := engine.NewWithStorage(cfg.Storage.Path) // ARCH-02：config.yaml storage.path 生效
 	if err := eng.LoadDevices(); err != nil {
 		logger.Error("加载持久化设备失败", "error", err)
 	}
 	ws := workshop.New()
 	server := api.NewServer(eng, ws)
+	server.SetDesktopMode(true) // 显式桌面模式（SEC-03）
+	server.SetTargets(cfg.Targets)
+	server.SetSimulatorDefaults(cfg.Simulator)
 	frontendFS := getFrontendFS()
 
 	// 找一个空闲端口启动后台 HTTP 服务
@@ -164,13 +197,15 @@ func runServer(cmd *cobra.Command, args []string) {
 	logger.Info("JT-Simulate 启动", "version", version)
 	logger.Info("服务模式", "host", cfg.Server.Host, "port", cfg.Server.Port)
 
-	eng := engine.New()
+	eng := engine.NewWithStorage(cfg.Storage.Path) // ARCH-02：config.yaml storage.path 生效
 	if err := eng.LoadDevices(); err != nil {
 		logger.Error("加载持久化设备失败", "error", err)
 	}
 	ws := workshop.New()
 
 	server := api.NewServer(eng, ws)
+	server.SetTargets(cfg.Targets)             // ARCH-02/EASE-03：常用目标地址接入
+	server.SetSimulatorDefaults(cfg.Simulator) // ARCH-02：simulator.* 默认参数生效
 
 	frontendFS := getFrontendFS()
 	if frontendFS == nil {
@@ -178,6 +213,13 @@ func runServer(cmd *cobra.Command, args []string) {
 	}
 
 	logger.Info("按 Ctrl+C 优雅退出")
+
+	// 服务模式认证提示（SEC-03/04）：未设置 JT_SIMULATE_TOKEN 时后端会生成
+	// 一次性随机令牌，远程客户端需设置同名环境变量
+	if os.Getenv("JT_SIMULATE_TOKEN") == "" {
+		logger.Warn("未设置 JT_SIMULATE_TOKEN：本次启动将生成一次性随机令牌，" +
+			"远程客户端无法通过固定令牌访问。建议显式设置该环境变量")
+	}
 
 	if cfg.Server.CertFile != "" && cfg.Server.KeyFile != "" {
 		logger.Info("启用 HTTPS", "cert", cfg.Server.CertFile)
@@ -197,9 +239,15 @@ func runServer(cmd *cobra.Command, args []string) {
 func runAnalyze(cmd *cobra.Command, args []string) {
 	ws := workshop.New()
 	resp := ws.Analyze(&workshop.AnalyzeRequest{
-		Protocol: "jt808",
+		Protocol: analyzeProtocol,
 		Hex:      args[0],
 	})
+
+	if analyzeJSON {
+		out, _ := json.MarshalIndent(resp, "", "  ")
+		fmt.Println(string(out))
+		return
+	}
 
 	if !resp.Success {
 		fmt.Printf("分析失败: %s\n", resp.Error)

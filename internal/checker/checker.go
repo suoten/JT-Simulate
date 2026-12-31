@@ -1,6 +1,7 @@
 package checker
 
 import (
+	"encoding/hex"
 	"fmt"
 	"strings"
 
@@ -447,7 +448,7 @@ func (c *Checker) GenerateReport(items []CheckItem) *CheckResult {
 	return result
 }
 
-// hexDecode 简单 hex 解码
+// hexDecode hex 解码（ARCH-07：改用标准库 encoding/hex，替代低效的 Sscanf 逐字节解析）
 func hexDecode(s string) ([]byte, error) {
 	// 移除空格和 0x 前缀
 	s = strings.ReplaceAll(s, " ", "")
@@ -457,15 +458,5 @@ func hexDecode(s string) ([]byte, error) {
 	if len(s)%2 != 0 {
 		return nil, fmt.Errorf("odd hex length: %d", len(s))
 	}
-
-	data := make([]byte, len(s)/2)
-	for i := 0; i < len(data); i++ {
-		var b byte
-		_, err := fmt.Sscanf(s[i*2:i*2+2], "%x", &b)
-		if err != nil {
-			return nil, fmt.Errorf("hex decode error at position %d: %w", i, err)
-		}
-		data[i] = b
-	}
-	return data, nil
+	return hex.DecodeString(s)
 }

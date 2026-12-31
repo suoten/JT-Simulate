@@ -135,14 +135,13 @@ func (e *ScenarioEngine) Run(ctx context.Context, name string, stepHandler func(
 	return nil
 }
 
-// Stop 停止场景
+// Stop 停止场景（running 由 Run 的 defer 复位，避免提前放行新一轮运行导致双跑）
 func (e *ScenarioEngine) Stop() {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.cancel != nil {
 		e.cancel()
 	}
-	e.running = false
 }
 
 // IsRunning 是否正在运行

@@ -46,9 +46,31 @@ type Packet struct {
 	BCC    byte // 校验码
 }
 
+// appendTime32960 将 "YYMMDDHHmmss" 编码为 6 字节原始二进制
+// （GB/T 32960 数据时间为非 BCD 的十进制字节，如 2026 年写作 0x1A=26，
+// 此前误用 BCD 会把 2026 编成 0x26=2038 年，见 PROTO-08）
+func appendTime32960(body []byte, t string) ([]byte, error) {
+	if len(t) != 12 {
+		return nil, fmt.Errorf("32960 time %q must be 12 digits YYMMDDHHmmss", t)
+	}
+	for i := 0; i < 6; i++ {
+		high := t[i*2] - '0'
+		low := t[i*2+1] - '0'
+		if high > 9 || low > 9 {
+			return nil, fmt.Errorf("32960 time %q contains non-digit characters", t)
+		}
+		body = append(body, high*10+low)
+	}
+	return body, nil
+}
+
 // Encode 编码报文（GB/T 32960.3-2016：起始符 0x23 0x23 两字节；
 // BCC 为"命令标识"到"数据单元"末尾全部字节的异或，不含起始符和 BCC 自身）
-func Encode(h *Header, body []byte) []byte {
+// 长度超限时显式报错而不是 uint16 静默回绕（PROTO-14）
+func Encode(h *Header, body []byte) ([]byte, error) {
+	if len(body) > 0xFFFF {
+		return nil, fmt.Errorf("32960 body length %d exceeds uint16 max 65535", len(body))
+	}
 	h.BodyLen = uint16(len(body))
 
 	buf := make([]byte, 0, HeaderLen+len(body)+1)
@@ -75,7 +97,7 @@ func Encode(h *Header, body []byte) []byte {
 	}
 	buf = append(buf, bcc)
 
-	return buf
+	return buf, nil
 }
 
 // Decode 解码报文
@@ -91,7 +113,7 @@ func Decode(data []byte) (*Packet, error) {
 	pkt.Header.StartChar = data[0]
 	pkt.Header.CmdFlag = data[2]
 	pkt.Header.RespFlag = data[3]
-	pkt.Header.VIN = string(data[4:21])
+	pkt.Header.VIN = trimNulls32960(string(data[4:21]))
 	pkt.Header.EncryptType = data[21]
 	pkt.Header.BodyLen = binary.BigEndian.Uint16(data[22:24])
 
@@ -110,34 +132,40 @@ func Decode(data []byte) (*Packet, error) {
 		bcc ^= b
 	}
 	if bcc != pkt.BCC {
-		return nil, fmt.Errorf("32960 BCC checksum error")
+		// 错误信息携带期望值与实际值，便于快速排障（PROTO-14）
+		return nil, fmt.Errorf("32960 BCC checksum error: expected 0x%02X, got 0x%02X", bcc, pkt.BCC)
 	}
 
 	return pkt, nil
 }
 
+// trimNulls32960 去除 VIN 尾部填充的空字节与空格
+func trimNulls32960(s string) string {
+	end := len(s)
+	for end > 0 && (s[end-1] == 0 || s[end-1] == ' ') {
+		end--
+	}
+	return s[:end]
+}
+
 // VehicleLoginBody 车辆登入报文体
+// GB/T 32960.3-2016 车辆登入数据单元：数据采集时间(6B) + 登入流水号(2B)
+// + ICCID(20B) + 充电子系统数量(1B) + 各子系统[编码长度(1B)+编码]
+// （国标登入帧不含软件版本字段，此前多塞入的 "V1.0.0" 已移除，见 PROTO-08）
 type VehicleLoginBody struct {
-	LoginTime   string // YYMMDDHHmmss
-	SeqNum      uint16
-	ICCID       string // SIM卡ICCID (20字节)
-	Subsystem   byte   // 充电子系统数
-	SystemLen   byte
-	SoftwareVer string
+	LoginTime string // YYMMDDHHmmss
+	SeqNum    uint16
+	ICCID     string // SIM卡ICCID (20字节)
+	Subsystem byte   // 充电子系统数
+	SystemLen byte
 }
 
 // EncodeVehicleLogin 编码车辆登入
-func EncodeVehicleLogin(vin string, loginTime string, iccid string, seqNum uint16) []byte {
+func EncodeVehicleLogin(vin string, loginTime string, iccid string, seqNum uint16) ([]byte, error) {
 	body := make([]byte, 0, 30)
-	// 时间BCD 6字节
-	t := loginTime
-	for len(t) < 12 {
-		t = "0" + t
-	}
-	for i := 0; i < 6; i++ {
-		high := t[i*2] - '0'
-		low := t[i*2+1] - '0'
-		body = append(body, (high<<4)|low)
+	var err error
+	if body, err = appendTime32960(body, loginTime); err != nil {
+		return nil, err
 	}
 	seq := make([]byte, 2)
 	binary.BigEndian.PutUint16(seq, seqNum)
@@ -151,10 +179,6 @@ func EncodeVehicleLogin(vin string, loginTime string, iccid string, seqNum uint1
 	body = append(body, 1)    // 充电子系统数=1
 	body = append(body, 1)    // 系统编码长度=1
 	body = append(body, 0x01) // 系统编码
-	// 软件版本
-	ver := []byte("V1.0.0")
-	body = append(body, byte(len(ver)))
-	body = append(body, ver...)
 
 	h := &Header{
 		StartChar:   0x23,
@@ -167,11 +191,13 @@ func EncodeVehicleLogin(vin string, loginTime string, iccid string, seqNum uint1
 }
 
 // RealtimeInfoBody 实时信息
+// GB/T 32960.3-2016 实时信息上报数据单元：数据采集时间(6B) + 登入流水号(2B)
+// + 各数据项按固定顺序直接拼接（国标无 itemCount/TLV 长度头，此前为自定义
+// 扩展导致标准平台 100% 无法解析，见 PROTO-08）
 type RealtimeInfoBody struct {
-	CollectTime  string
-	SeqNum       uint16
-	TotalItems   uint16
-	Items        []DataItem
+	CollectTime string
+	SeqNum      uint16
+	Items       []DataItem
 }
 
 type DataItem struct {

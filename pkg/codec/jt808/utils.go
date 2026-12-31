@@ -33,7 +33,9 @@ func Unescape(data []byte) ([]byte, error) {
 			case 0x01:
 				result = append(result, 0x7D)
 			default:
-				result = append(result, data[i], data[i+1])
+				// 0x7D 0x01 / 0x7D 0x02 之外的转义序列均为非法序列，
+				// 显式报错以便合规检查器与解码器检出畸形帧（PROTO-13）
+				return nil, fmt.Errorf("Unescape: invalid escape sequence 0x7D 0x%02X at position %d", data[i+1], i)
 			}
 			i += 2
 		} else {
@@ -122,10 +124,9 @@ func BCDToStringSafe(bcd []byte) string {
 	return s
 }
 
-// StringToBCD 字符串转BCD
+// StringToBCD 字符串转BCD（宽松模式：过滤非数字、左补零、超长取低位）
 // s: 数字字符串
 // targetLen: 目标BCD字节数（如6=12位数字）
-// 当输入长度不足时左补零；当输入长度超出时取最后 targetLen*2 位
 func StringToBCD(s string, targetLen int) ([]byte, error) {
 	if targetLen <= 0 {
 		targetLen = 6
@@ -155,6 +156,35 @@ func StringToBCD(s string, targetLen int) ([]byte, error) {
 		high := s[i*2] - '0'
 		low := s[i*2+1] - '0'
 		bcd[i] = (high << 4) | low
+	}
+	return bcd, nil
+}
+
+// StringToBCDStrict 字符串转BCD（严格模式：非数字字符或超长均报错，不静默篡改输入）
+// 用于终端手机号等关键字段的编码，避免 "abc123def" 被伪造成另一台设备的号码（PROTO-13）
+func StringToBCDStrict(s string, targetLen int) ([]byte, error) {
+	if targetLen <= 0 {
+		targetLen = 6
+	}
+	targetChars := targetLen * 2
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return nil, fmt.Errorf("StringToBCDStrict: non-digit character %q at position %d", s[i], i)
+		}
+	}
+	if len(s) == 0 {
+		return nil, fmt.Errorf("StringToBCDStrict: empty input")
+	}
+	if len(s) > targetChars {
+		return nil, fmt.Errorf("StringToBCDStrict: input length %d exceeds target %d digits", len(s), targetChars)
+	}
+	padded := s
+	for len(padded) < targetChars {
+		padded = "0" + padded
+	}
+	bcd := make([]byte, targetLen)
+	for i := 0; i < targetLen; i++ {
+		bcd[i] = ((padded[i*2] - '0') << 4) | (padded[i*2+1] - '0')
 	}
 	return bcd, nil
 }

@@ -17,8 +17,16 @@ jobs:
       with:
         go-version: '1.25'
 
-    - name: Install dependencies
-      run: go mod tidy
+    - name: Download dependencies
+      run: go mod download
+
+    - name: Verify go.mod/go.sum unchanged
+      run: go mod tidy && git diff --exit-code go.mod go.sum
+
+    - name: Check frontend JS syntax
+      run: |
+        node --check cmd/jt-simulate/frontend/dist/app-core.js
+        node --check cmd/jt-simulate/frontend/dist/app-pages.js
 
     - name: Build
       run: go build -v ./...

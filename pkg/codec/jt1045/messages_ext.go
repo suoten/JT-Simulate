@@ -2,8 +2,9 @@ package jt1045
 
 import (
 	"encoding/binary"
+
+	"github.com/suoten/jt-simulate/pkg/codec/charset"
 	"fmt"
-	"math"
 )
 
 // ==================== JT/T 1045-2018 完整消息ID ====================
@@ -105,7 +106,7 @@ func (m *ADASDataMessage) MsgID() uint16 { return MsgIDADASData }
 func (m *ADASDataMessage) Marshal() ([]byte, error) {
 	buf := make([]byte, 0, 60)
 	buf = append(buf, m.VehicleColor)
-	plate := []byte(m.VehiclePlate)
+	plate := charset.GBKEncode(m.VehiclePlate)
 	for len(plate) < 21 {
 		plate = append(plate, 0)
 	}
@@ -119,10 +120,10 @@ func (m *ADASDataMessage) Marshal() ([]byte, error) {
 	buf = append(buf, typeBytes...)
 	buf = append(buf, m.AlarmLevel)
 	latBytes := make([]byte, 4)
-	binary.BigEndian.PutUint32(latBytes, uint32(math.Abs(m.Lat)*1000000))
+	charset.PutCoordBE(latBytes, m.Lat)
 	buf = append(buf, latBytes...)
 	lonBytes := make([]byte, 4)
-	binary.BigEndian.PutUint32(lonBytes, uint32(math.Abs(m.Lon)*1000000))
+	charset.PutCoordBE(lonBytes, m.Lon)
 	buf = append(buf, lonBytes...)
 	speedBytes := make([]byte, 2)
 	binary.BigEndian.PutUint16(speedBytes, m.Speed)
@@ -132,7 +133,11 @@ func (m *ADASDataMessage) Marshal() ([]byte, error) {
 	buf = append(buf, dirBytes...)
 	// 前车信息
 	vn := []byte(m.VehicleNo)
-	buf = append(buf, byte(len(vn)))
+	vnLen, err := charset.CheckedByteLen("1045 video name", len(vn))
+	if err != nil {
+		return nil, err
+	}
+	buf = append(buf, vnLen)
 	buf = append(buf, vn...)
 	vsBytes := make([]byte, 2)
 	binary.BigEndian.PutUint16(vsBytes, m.VehicleSpeed)
@@ -153,7 +158,7 @@ func (m *ADASDataMessage) Unmarshal(data []byte) error {
 	for len(plate) > 0 && plate[len(plate)-1] == 0 {
 		plate = plate[:len(plate)-1]
 	}
-	m.VehiclePlate = string(plate)
+	m.VehiclePlate = charset.GBKDecode(plate)
 	t := make([]byte, 0, 12)
 	for i := 0; i < 6; i++ {
 		b := data[22+i]
@@ -204,7 +209,7 @@ func (m *TireAlarmMessage) MsgID() uint16 { return MsgIDTireAlarm }
 func (m *TireAlarmMessage) Marshal() ([]byte, error) {
 	buf := make([]byte, 0, 40)
 	buf = append(buf, m.VehicleColor)
-	plate := []byte(m.VehiclePlate)
+	plate := charset.GBKEncode(m.VehiclePlate)
 	for len(plate) < 21 {
 		plate = append(plate, 0)
 	}
@@ -235,7 +240,7 @@ func (m *TireAlarmMessage) Unmarshal(data []byte) error {
 	for len(plate) > 0 && plate[len(plate)-1] == 0 {
 		plate = plate[:len(plate)-1]
 	}
-	m.VehiclePlate = string(plate)
+	m.VehiclePlate = charset.GBKDecode(plate)
 	t := make([]byte, 0, 12)
 	for i := 0; i < 6; i++ {
 		b := data[22+i]

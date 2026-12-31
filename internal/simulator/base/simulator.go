@@ -48,6 +48,8 @@ type DeviceConfig struct {
 	PlateColor byte   `json:"plate_color"`
 	TargetAddr string `json:"target_addr"`
 	AuthCode   string `json:"auth_code"`
+	VIN        string `json:"vin"`   // 车辆识别码（GB/T 32960 等协议使用，17位）
+	ICCID      string `json:"iccid"` // SIM 卡 ICCID（GB/T 32960 登入使用）
 
 	ProvinceID    int    `json:"province_id"`
 	CityID        int    `json:"city_id"`
@@ -98,6 +100,12 @@ const (
 	maxRecvBuffer = 256 * 1024
 )
 
+// recvBufSize 接收循环读缓冲大小（PERF-05：经 sync.Pool 复用）
+const recvBufSize = 8192
+
+// recvBufPool 接收缓冲对象池：万级设备并发时显著降低常驻内存与 GC 压力
+var recvBufPool = sync.Pool{}
+
 // Simulator 仿真器基类
 type Simulator struct {
 	config *DeviceConfig
@@ -105,6 +113,7 @@ type Simulator struct {
 	state  atomic.Int32
 	conn   net.Conn
 	connMu sync.RWMutex
+	writeMu sync.Mutex // 串行化单连接写操作（BUG-09）
 	seqNum uint16
 	seqMu  sync.Mutex
 
@@ -140,10 +149,10 @@ func NewSimulator(cfg *DeviceConfig) *Simulator {
 	}
 	s.rt.curLat = cfg.StartLat
 	s.rt.curLon = cfg.StartLon
-	if s.rt.curLat == 0 {
+	// BUG-09：仅在「经纬度均未配置」时才回退到北京坐标；
+	// 单独配置 0（赤道/本初子午线附近）是合法输入，不应被覆盖
+	if s.rt.curLat == 0 && s.rt.curLon == 0 {
 		s.rt.curLat = 39.9093
-	}
-	if s.rt.curLon == 0 {
 		s.rt.curLon = 116.3974
 	}
 	return s
@@ -342,6 +351,9 @@ func (s *Simulator) StartReconnectLoop(onReconnect func(ctx context.Context) err
 	s.wg.Add(1)
 	go func() {
 		defer s.wg.Done()
+		// BUG-09：指数退避重连——连续失败按倍数拉长间隔（上限 5 分钟），
+		// 避免平台不可达时固定间隔的无限重连风暴；成功后重置
+		failures := 0
 		for {
 			if rootCtx.Err() != nil {
 				return
@@ -359,10 +371,18 @@ func (s *Simulator) StartReconnectLoop(onReconnect func(ctx context.Context) err
 			if interval <= 0 {
 				interval = 15
 			}
+			wait := time.Duration(interval) * time.Second
+			if failures > 0 {
+				backoff := wait * time.Duration(1<<min(failures, 5))
+				if backoff > 5*time.Minute {
+					backoff = 5 * time.Minute
+				}
+				wait = backoff
+			}
 			select {
 			case <-rootCtx.Done():
 				return
-			case <-time.After(time.Duration(interval) * time.Second):
+			case <-time.After(wait):
 			}
 
 			if s.State() != StateOffline || rootCtx.Err() != nil {
@@ -370,9 +390,11 @@ func (s *Simulator) StartReconnectLoop(onReconnect func(ctx context.Context) err
 			}
 			logger.Info("尝试重连", "phone", s.config.Phone, "target", s.config.TargetAddr)
 			if err := s.connectAndRun(rootCtx); err != nil {
-				logger.Error("重连失败", "phone", s.config.Phone, "error", err)
+				failures++
+				logger.Error("重连失败", "phone", s.config.Phone, "attempt", failures, "error", err)
 				continue
 			}
+			failures = 0
 			if onReconnect != nil {
 				if err := onReconnect(s.Context()); err != nil {
 					logger.Error("重连后重新上线失败，拆除连接等待下次重连", "phone", s.config.Phone, "error", err)
@@ -445,7 +467,8 @@ func (s *Simulator) Disconnect() {
 	s.SetState(StateOffline)
 }
 
-// Send 发送原始数据
+// Send 发送原始数据（writeMu 串行化 SetWriteDeadline+Write，
+// 避免高并发发送时超时设定互相干扰导致写超时误判，BUG-09）
 func (s *Simulator) Send(data []byte) error {
 	s.connMu.RLock()
 	conn := s.conn
@@ -455,8 +478,11 @@ func (s *Simulator) Send(data []byte) error {
 		return fmt.Errorf("not connected")
 	}
 
-	conn.SetWriteDeadline(time.Now().Add(writeTimeout))
-	if _, err := conn.Write(data); err != nil {
+	s.writeMu.Lock()
+	_ = conn.SetWriteDeadline(time.Now().Add(writeTimeout))
+	_, err := conn.Write(data)
+	s.writeMu.Unlock()
+	if err != nil {
 		return fmt.Errorf("send: %w", err)
 	}
 
@@ -476,7 +502,15 @@ func (s *Simulator) recvLoop(ctx context.Context, conn net.Conn) {
 	defer s.wg.Done()
 	defer conn.Close()
 
-	buf := make([]byte, 8192)
+	// PERF-05：读缓冲从 sync.Pool 借用并归还（此前每条连接固定分配 8KB，
+	// 万级并发下仅读缓冲即 80MB 常驻）
+	bufp := recvBufPool.Get()
+	if bufp == nil {
+		bufp = make([]byte, recvBufSize)
+	}
+	buf := bufp.([]byte)
+	defer recvBufPool.Put(buf)
+
 	var accum []byte
 	for {
 		select {
@@ -541,9 +575,9 @@ func (s *Simulator) deliverFrames(accum *[]byte) {
 		keep = len(*accum)
 	}
 	if keep > 0 {
-		rest := make([]byte, keep)
-		copy(rest, (*accum)[len(*accum)-keep:])
-		*accum = rest
+		// PERF-05：原地滑动残留字节到缓冲头部（替代每次堆分配一份拷贝）
+		copy(*accum, (*accum)[len(*accum)-keep:])
+		*accum = (*accum)[:keep]
 	} else {
 		*accum = (*accum)[:0]
 	}
@@ -614,9 +648,26 @@ func (s *Simulator) MoveAlongRoute() (lat, lon float64) {
 	distance := s.rt.curSpeed * 1000 / 3600 * interval // 米
 	// 1度纬度 ≈ 111000米
 	latDelta := distance / 111000 * math.Cos(float64(s.rt.curDir)*math.Pi/180)
-	lonDelta := distance / (111000 * math.Cos(s.rt.curLat*math.Pi/180)) * math.Sin(float64(s.rt.curDir)*math.Pi/180)
+	// BUG-09：纬度接近 ±90° 时 cos→0 导致除零产生 NaN/Inf；
+	// 钳位纬度并对 cos 取下限，同时经度回绕到 [-180, 180]
+	cosLat := math.Cos(s.rt.curLat * math.Pi / 180)
+	if cosLat < 1e-6 {
+		cosLat = 1e-6
+	}
+	lonDelta := distance / (111000 * cosLat) * math.Sin(float64(s.rt.curDir)*math.Pi/180)
 	s.rt.curLat += latDelta
 	s.rt.curLon += lonDelta
+	if s.rt.curLat > 90 {
+		s.rt.curLat = 90
+	} else if s.rt.curLat < -90 {
+		s.rt.curLat = -90
+	}
+	for s.rt.curLon > 180 {
+		s.rt.curLon -= 360
+	}
+	for s.rt.curLon < -180 {
+		s.rt.curLon += 360
+	}
 	return s.rt.curLat, s.rt.curLon
 }
 

@@ -179,13 +179,16 @@ func (p *Player) Play(handler func(msg *RecordedMessage)) error {
 	return nil
 }
 
-// Stop 停止回放
+// Stop 停止回放（幂等：重复调用不会重复关闭 channel 导致 panic，BUG-04）
 func (p *Player) Stop() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.playing && p.cancel != nil {
 		close(p.cancel)
 	}
+	// 立即失效通道句柄：即使 Play 的 defer 尚未执行，第二次 Stop 也不会重复 close
+	p.cancel = nil
+	p.playing = false
 }
 
 // IsPlaying 是否正在播放

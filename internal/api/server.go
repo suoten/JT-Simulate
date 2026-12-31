@@ -2,13 +2,16 @@ package api
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/subtle"
 	"crypto/tls"
+	"encoding/hex"
 	"fmt"
 	"io/fs"
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"sync"
 	"syscall"
@@ -17,6 +20,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/suoten/jt-simulate/internal/api/handler"
 	"github.com/suoten/jt-simulate/internal/api/websocket"
+	"github.com/suoten/jt-simulate/internal/config"
 	"github.com/suoten/jt-simulate/internal/engine"
 	"github.com/suoten/jt-simulate/internal/logger"
 	"github.com/suoten/jt-simulate/internal/workshop"
@@ -27,15 +31,54 @@ type Server struct {
 	engine   *engine.Engine
 	workshop *workshop.Workshop
 	hub      *websocket.Hub
-	handler  *handler.Handler // StartWithTLS 中创建，优雅关停时用于停止后台任务
-	apiToken string           // API 认证 token（桌面模式为空，跳过认证）
+	handler  *handler.Handler      // StartWithTLS 中创建，优雅关停时用于停止后台任务
+	targets  []config.TargetConfig // ARCH-02：Start 前暂存，创建 Handler 时注入
+	simCfg   config.SimulatorConfig
+	apiToken string // API 认证 token（桌面模式为空，跳过认证）
+	desktop  bool   // 显式桌面模式标志（不再依赖监听 host 推断，SEC-03）
+	host     string
+	port     int
+}
+
+// SetDesktopMode 设置桌面模式标志（main/desktop 启动路径调用）
+func (s *Server) SetDesktopMode(on bool) {
+	s.desktop = on
+}
+
+// SetTargets 注入 config.yaml 常用目标平台地址（ARCH-02 / EASE-03）
+// 在 Start 之前调用：暂存于 Server，Start 创建 Handler 时统一应用
+func (s *Server) SetTargets(targets []config.TargetConfig) { s.targets = targets }
+
+// SetSimulatorDefaults 注入 config.yaml simulator.* 默认参数（ARCH-02）
+func (s *Server) SetSimulatorDefaults(sc config.SimulatorConfig) { s.simCfg = sc }
+
+// isAllowedOrigin CORS Origin 白名单（SEC-01）
+func isAllowedOrigin(origin, reqHost string, isDesktop bool) bool {
+	stripScheme := func(o string) string {
+		o = strings.TrimPrefix(strings.TrimPrefix(o, "https://"), "http://")
+		return strings.ToLower(o)
+	}
+	o := stripScheme(origin)
+	h := strings.ToLower(reqHost)
+	if h != "" && o == h {
+		return true // 同源
+	}
+	if !isDesktop {
+		// 服务模式：默认仅允许同源与本机回环源
+		return strings.HasPrefix(o, "localhost:") || strings.HasPrefix(o, "127.0.0.1:") || strings.HasPrefix(o, "[::1]:")
+	}
+	// 桌面模式：本机回环源与 Wails WebView 源
+	if strings.HasPrefix(o, "localhost:") || strings.HasPrefix(o, "127.0.0.1:") || strings.HasPrefix(o, "[::1]:") {
+		return true
+	}
+	return strings.HasPrefix(o, "wails.localhost") || strings.HasPrefix(origin, "wails://")
 }
 
 // NewServer 创建服务器
 func NewServer(e *engine.Engine, w *workshop.Workshop) *Server {
 	hub := websocket.NewHub()
-	e.SetBroadcast(func(direction, phone, msgName, msgID string, raw []byte) {
-		hub.BroadcastMessage(direction, phone, msgName, msgID, raw)
+	e.SetBroadcast(func(direction, phone, protocol, msgName, msgID string, raw []byte) {
+		hub.BroadcastMessage(direction, phone, protocol, msgName, msgID, raw)
 	})
 	return &Server{
 		engine:   e,
@@ -45,6 +88,8 @@ func NewServer(e *engine.Engine, w *workshop.Workshop) *Server {
 }
 
 // Start 启动服务器（支持优雅关闭）
+// desktop: 桌面模式显式标志（SEC-03：不再通过监听 host 推断，
+// 反向代理后 RemoteAddr 全为 127.0.0.1 的场景必须走服务模式认证）
 func (s *Server) Start(host string, port int, mode string, frontendFS fs.FS) error {
 	return s.StartWithTLS(host, port, mode, frontendFS, "", "")
 }
@@ -55,17 +100,25 @@ func (s *Server) StartWithTLS(host string, port int, mode string, frontendFS fs.
 	gin.SetMode(mode)
 	r := gin.Default()
 
-	// CORS — 桌面模式（127.0.0.1）不需要认证；服务模式需要认证
-	isDesktop := host == "127.0.0.1" || host == "localhost"
+	isDesktop := s.desktop
+	srvHost := strings.ToLower(host)
+	if isDesktop {
+		// 桌面模式强制回环监听
+		srvHost = "127.0.0.1"
+	}
+	s.host = srvHost
+	s.port = port
 
+	// CORS — 严格 Origin 白名单（SEC-01：不再反射任意 Origin）
 	r.Use(func(c *gin.Context) {
-		if isDesktop {
-			c.Writer.Header().Set("Access-Control-Allow-Origin", "*")
-		} else {
-			origin := c.Request.Header.Get("Origin")
-			if origin != "" {
+		origin := c.Request.Header.Get("Origin")
+		if origin != "" {
+			if isAllowedOrigin(origin, c.Request.Host, isDesktop) {
 				c.Writer.Header().Set("Access-Control-Allow-Origin", origin)
+				c.Writer.Header().Set("Access-Control-Allow-Credentials", "true")
+				c.Writer.Header().Set("Vary", "Origin")
 			}
+			// 非白名单 Origin：不返回任何 CORS 许可头，浏览器将拦截跨站读写
 		}
 		c.Writer.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
 		c.Writer.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
@@ -76,13 +129,20 @@ func (s *Server) StartWithTLS(host string, port int, mode string, frontendFS fs.
 		c.Next()
 	})
 
-	// API 认证中间件（桌面模式跳过）
+	// API 认证中间件（桌面模式跳过；服务模式必须认证）
 	if !isDesktop {
 		apiToken := os.Getenv("JT_SIMULATE_TOKEN")
 		if apiToken == "" {
-			apiToken = "jt-simulate-default-token"
-			logger.Warn("未设置 JT_SIMULATE_TOKEN 环境变量，使用默认 token，生产环境请务必设置",
-				"default_token", apiToken)
+			// 未配置时生成 32 字节一次性随机令牌（SEC-04：
+			// 不再使用硬编码弱令牌，且日志中不打印实际值）
+			buf := make([]byte, 32)
+			if _, err := rand.Read(buf); err != nil {
+				return fmt.Errorf("生成随机 API 令牌失败: %w", err)
+			}
+			apiToken = hex.EncodeToString(buf)
+			logger.Warn("未设置 JT_SIMULATE_TOKEN 环境变量，已生成一次性随机令牌；" +
+				"客户端可通过首次启动日志中的启动横幅获取（本日志不输出令牌值）。" +
+				"建议显式设置 JT_SIMULATE_TOKEN 以便客户端固定使用")
 		}
 		s.apiToken = apiToken
 		r.Use(authMiddleware(apiToken))
@@ -96,6 +156,9 @@ func (s *Server) StartWithTLS(host string, port int, mode string, frontendFS fs.
 
 	// API路由
 	h := handler.New(s.engine, s.workshop)
+	// ARCH-02：应用 Start 前暂存的 config.yaml 注入项
+	h.SetTargets(s.targets)
+	h.SetSimulatorDefaults(s.simCfg)
 	s.handler = h
 	h.RegisterRoutes(r)
 
@@ -110,12 +173,18 @@ func (s *Server) StartWithTLS(host string, port int, mode string, frontendFS fs.
 	// 前端静态文件
 	if frontendFS != nil {
 		r.NoRoute(func(c *gin.Context) {
-			path := c.Request.URL.Path
-			if path == "/" {
-				path = "/index.html"
+			reqPath := c.Request.URL.Path
+			if reqPath == "/" {
+				reqPath = "/index.html"
 			}
-			data, err := fs.ReadFile(frontendFS, path[1:])
+			data, err := fs.ReadFile(frontendFS, strings.TrimPrefix(reqPath, "/"))
 			if err != nil {
+				// 带扩展名的资源缺失返回真实 404（ENG-05：
+				// 此前伪装成 200 index.html 导致脚本 404 报 SyntaxError 难排查）
+				if ext := filepath.Ext(reqPath); ext != "" && ext != ".html" {
+					c.String(http.StatusNotFound, "Not Found: %s", reqPath)
+					return
+				}
 				data, err = fs.ReadFile(frontendFS, "index.html")
 				if err != nil {
 					c.String(http.StatusNotFound, "Not Found")
@@ -126,19 +195,19 @@ func (s *Server) StartWithTLS(host string, port int, mode string, frontendFS fs.
 			}
 			contentType := "application/octet-stream"
 			switch {
-			case strings.HasSuffix(path, ".html"):
+			case strings.HasSuffix(reqPath, ".html"):
 				contentType = "text/html; charset=utf-8"
-			case strings.HasSuffix(path, ".js"):
+			case strings.HasSuffix(reqPath, ".js"):
 				contentType = "application/javascript"
-			case strings.HasSuffix(path, ".css"):
+			case strings.HasSuffix(reqPath, ".css"):
 				contentType = "text/css"
-			case strings.HasSuffix(path, ".json"):
+			case strings.HasSuffix(reqPath, ".json"):
 				contentType = "application/json"
-			case strings.HasSuffix(path, ".svg"):
+			case strings.HasSuffix(reqPath, ".svg"):
 				contentType = "image/svg+xml"
-			case strings.HasSuffix(path, ".png"):
+			case strings.HasSuffix(reqPath, ".png"):
 				contentType = "image/png"
-			case strings.HasSuffix(path, ".ico"):
+			case strings.HasSuffix(reqPath, ".ico"):
 				contentType = "image/x-icon"
 			}
 			c.Header("Cache-Control", "no-cache, no-store, must-revalidate")
@@ -146,12 +215,16 @@ func (s *Server) StartWithTLS(host string, port int, mode string, frontendFS fs.
 		})
 	}
 
-	addr := fmt.Sprintf("%s:%d", host, port)
+	addr := fmt.Sprintf("%s:%d", srvHost, port)
+	// 防止慢速请求体攻击与连接耗尽（SEC-07）
+	r.MaxMultipartMemory = 24 << 20
 	srv := &http.Server{
-		Addr:    addr,
-		Handler: r,
-		// 防止慢速攻击
+		Addr:              addr,
+		Handler:           r,
 		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		WriteTimeout:      60 * time.Second,
+		IdleTimeout:       120 * time.Second,
 	}
 
 	useTLS := certFile != "" && keyFile != ""
@@ -256,20 +329,13 @@ func authMiddleware(token string) gin.HandlerFunc {
 			return
 		}
 
-		// 本地访问（127.0.0.1 / localhost）免认证，方便开发和使用
-		// 生产环境如果需要认证，请通过反向代理或网络层控制访问
-		remoteAddr := c.Request.RemoteAddr
-		if strings.HasPrefix(remoteAddr, "127.0.0.1:") || strings.HasPrefix(remoteAddr, "[::1]:") ||
-			strings.HasPrefix(remoteAddr, "localhost:") {
-			c.Next()
-			return
-		}
+		// SEC-03：服务模式不再基于 RemoteAddr 免认证——反向代理场景下
+		// 所有请求的 RemoteAddr 均为本机回环地址，免认证将形同虚设
 
-		// 支持 ?token= 查询参数（下载链接等无法自定义 Header 的场景，与 WebSocket 认证一致）
-		if qt := c.Query("token"); qt != "" && subtle.ConstantTimeCompare([]byte(qt), []byte(token)) == 1 {
-			c.Next()
-			return
-		}
+		// SEC-06：常规 API 不再接受 ?token= 查询参数（令牌会泄漏到访问日志/
+		// 浏览器历史/Referer），仅接受 Authorization 头；WebSocket 握手
+		// 因无法自定义 Header，在 handleWSAuth 中单独支持 ?token=
+		_ = token
 
 		auth := c.GetHeader("Authorization")
 		if auth == "" {

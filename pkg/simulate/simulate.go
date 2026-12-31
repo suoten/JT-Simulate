@@ -110,7 +110,7 @@ func (d *Device) SendLocation(lat, lon float64, speed, direction uint16) error {
 }
 
 // SendAlarm 发送报警
-func (d *Device) SendAlarm(alarmFlag uint16) error {
+func (d *Device) SendAlarm(alarmFlag uint32) error {
 	info, err := d.sim.engine.GetDevice(d.config.ID)
 	if err != nil {
 		return err

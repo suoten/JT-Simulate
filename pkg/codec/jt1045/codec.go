@@ -3,7 +3,8 @@ package jt1045
 import (
 	"encoding/binary"
 	"fmt"
-	"math"
+
+	"github.com/suoten/jt-simulate/pkg/codec/charset"
 )
 
 // ADASAlarmMessage ADAS报警消息
@@ -26,7 +27,8 @@ func (m *ADASAlarmMessage) MsgID() uint16 { return MsgIDADASAlarm }
 func (m *ADASAlarmMessage) Marshal() ([]byte, error) {
 	buf := make([]byte, 0, 50)
 	buf = append(buf, m.VehicleColor)
-	plate := []byte(m.VehiclePlate)
+	// 车牌按 GBK 编码（见 PROTO-12）
+	plate := charset.GBKEncode(m.VehiclePlate)
 	for len(plate) < 21 {
 		plate = append(plate, 0)
 	}
@@ -52,12 +54,13 @@ func (m *ADASAlarmMessage) Marshal() ([]byte, error) {
 	binary.BigEndian.PutUint16(paramBytes, m.AlarmParam)
 	buf = append(buf, paramBytes...)
 
+	// 坐标按 int32 补码编码保留南纬/西经符号（见 PROTO-12）
 	latBytes := make([]byte, 4)
-	binary.BigEndian.PutUint32(latBytes, uint32(math.Abs(m.Lat)*1000000))
+	charset.PutCoordBE(latBytes, m.Lat)
 	buf = append(buf, latBytes...)
 
 	lonBytes := make([]byte, 4)
-	binary.BigEndian.PutUint32(lonBytes, uint32(math.Abs(m.Lon)*1000000))
+	charset.PutCoordBE(lonBytes, m.Lon)
 	buf = append(buf, lonBytes...)
 
 	altBytes := make([]byte, 2)
@@ -85,7 +88,7 @@ func (m *ADASAlarmMessage) Unmarshal(data []byte) error {
 	for len(plate) > 0 && plate[len(plate)-1] == 0 {
 		plate = plate[:len(plate)-1]
 	}
-	m.VehiclePlate = string(plate)
+	m.VehiclePlate = charset.GBKDecode(plate)
 
 	t := make([]byte, 0, 12)
 	for i := 0; i < 6; i++ {
@@ -96,8 +99,8 @@ func (m *ADASAlarmMessage) Unmarshal(data []byte) error {
 	m.AlarmType = binary.BigEndian.Uint16(data[28:30])
 	m.AlarmLevel = data[30]
 	m.AlarmParam = binary.BigEndian.Uint16(data[31:33])
-	m.Lat = float64(binary.BigEndian.Uint32(data[33:37])) / 1000000.0
-	m.Lon = float64(binary.BigEndian.Uint32(data[37:41])) / 1000000.0
+	m.Lat = charset.CoordFromBytes(data[33:37])
+	m.Lon = charset.CoordFromBytes(data[37:41])
 	m.Altitude = binary.BigEndian.Uint16(data[41:43])
 	m.Speed = binary.BigEndian.Uint16(data[43:45])
 	m.Direction = binary.BigEndian.Uint16(data[45:47])
@@ -123,7 +126,8 @@ func (m *DSMAlarmMessage) MsgID() uint16 { return MsgIDDSMAlarm }
 func (m *DSMAlarmMessage) Marshal() ([]byte, error) {
 	buf := make([]byte, 0, 50)
 	buf = append(buf, m.VehicleColor)
-	plate := []byte(m.VehiclePlate)
+	// 车牌按 GBK 编码（见 PROTO-12）
+	plate := charset.GBKEncode(m.VehiclePlate)
 	for len(plate) < 21 {
 		plate = append(plate, 0)
 	}
@@ -148,12 +152,13 @@ func (m *DSMAlarmMessage) Marshal() ([]byte, error) {
 	binary.BigEndian.PutUint16(paramBytes, m.AlarmParam)
 	buf = append(buf, paramBytes...)
 
+	// 坐标按 int32 补码编码保留南纬/西经符号（见 PROTO-12）
 	latBytes := make([]byte, 4)
-	binary.BigEndian.PutUint32(latBytes, uint32(math.Abs(m.Lat)*1000000))
+	charset.PutCoordBE(latBytes, m.Lat)
 	buf = append(buf, latBytes...)
 
 	lonBytes := make([]byte, 4)
-	binary.BigEndian.PutUint32(lonBytes, uint32(math.Abs(m.Lon)*1000000))
+	charset.PutCoordBE(lonBytes, m.Lon)
 	buf = append(buf, lonBytes...)
 
 	speedBytes := make([]byte, 2)
@@ -176,7 +181,7 @@ func (m *DSMAlarmMessage) Unmarshal(data []byte) error {
 	for len(plate) > 0 && plate[len(plate)-1] == 0 {
 		plate = plate[:len(plate)-1]
 	}
-	m.VehiclePlate = string(plate)
+	m.VehiclePlate = charset.GBKDecode(plate)
 
 	t := make([]byte, 0, 12)
 	for i := 0; i < 6; i++ {
@@ -187,8 +192,8 @@ func (m *DSMAlarmMessage) Unmarshal(data []byte) error {
 	m.AlarmType = binary.BigEndian.Uint16(data[28:30])
 	m.AlarmLevel = data[30]
 	m.AlarmParam = binary.BigEndian.Uint16(data[31:33])
-	m.Lat = float64(binary.BigEndian.Uint32(data[33:37])) / 1000000.0
-	m.Lon = float64(binary.BigEndian.Uint32(data[37:41])) / 1000000.0
+	m.Lat = charset.CoordFromBytes(data[33:37])
+	m.Lon = charset.CoordFromBytes(data[37:41])
 	if len(data) >= 45 {
 		m.Speed = binary.BigEndian.Uint16(data[41:43])
 		m.Direction = binary.BigEndian.Uint16(data[43:45])

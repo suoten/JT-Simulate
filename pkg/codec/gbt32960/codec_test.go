@@ -17,7 +17,10 @@ func TestEncodeFrameLayoutGB(t *testing.T) {
 		VIN:         vin,
 		EncryptType: 0x01,
 	}
-	data := Encode(h, body)
+	data, err := Encode(h, body)
+	if err != nil {
+		t.Fatalf("Encode failed: %v", err)
+	}
 
 	if len(data) != HeaderLen+len(body)+1 {
 		t.Fatalf("frame length = %d, want %d (24 header + %d body + 1 BCC)", len(data), HeaderLen+len(body)+1, len(body))
@@ -57,7 +60,10 @@ func TestEncodeFrameLayoutGB(t *testing.T) {
 // TestDecodeRejectsSingleStartChar 单起始符（旧版错位帧）应被拒绝
 func TestDecodeRejectsSingleStartChar(t *testing.T) {
 	h := &Header{CmdFlag: MsgTypeHeartbeat, RespFlag: 0xFE, VIN: "LSGAB52A7DF123456", EncryptType: 0x01}
-	frame := Encode(h, nil)
+	frame, err := Encode(h, nil)
+	if err != nil {
+		t.Fatalf("Encode failed: %v", err)
+	}
 
 	// 构造单起始符帧：去掉第二个 0x23
 	bad := append([]byte{0x23}, frame[2:]...)
@@ -69,7 +75,10 @@ func TestDecodeRejectsSingleStartChar(t *testing.T) {
 // TestDecodeBCCError 篡改任一字节应导致 BCC 校验失败
 func TestDecodeBCCError(t *testing.T) {
 	h := &Header{CmdFlag: MsgTypeHeartbeat, RespFlag: 0xFE, VIN: "LSGAB52A7DF123456", EncryptType: 0x01}
-	frame := Encode(h, nil)
+	frame, err := Encode(h, nil)
+	if err != nil {
+		t.Fatalf("Encode failed: %v", err)
+	}
 	frame[5] ^= 0xFF
 	if _, err := Decode(frame); err == nil {
 		t.Error("Decode accepted a corrupted frame (BCC should mismatch)")
@@ -79,7 +88,10 @@ func TestDecodeBCCError(t *testing.T) {
 // TestRoundTripVehicleLogin 车辆登入 round-trip
 func TestRoundTripVehicleLogin(t *testing.T) {
 	vin := "LSGAB52A7DF123456"
-	data := EncodeVehicleLogin(vin, "260923112233", "12345678901234567890", 7)
+	data, err := EncodeVehicleLogin(vin, "260923112233", "12345678901234567890", 7)
+	if err != nil {
+		t.Fatalf("EncodeVehicleLogin failed: %v", err)
+	}
 
 	pkt, err := Decode(data)
 	if err != nil {
@@ -94,7 +106,10 @@ func TestRoundTripVehicleLogin(t *testing.T) {
 	if pkt.Header.BodyLen != uint16(len(pkt.Body)) {
 		t.Errorf("body len = %d, actual %d", pkt.Header.BodyLen, len(pkt.Body))
 	}
-	// 登入体：时间6BCD + 序号2 + ICCID 20 + ...
+	// 登入体：时间6(原始二进制) + 序号2 + ICCID 20 + 子系统数/编码长度/编码
+	if pkt.Header.BodyLen != 31 {
+		t.Errorf("login body len = %d, want 31 (6+2+20+1+1+1)", pkt.Header.BodyLen)
+	}
 	if got := binary.BigEndian.Uint16(pkt.Body[6:8]); got != 7 {
 		t.Errorf("login seq = %d, want 7", got)
 	}
@@ -103,19 +118,16 @@ func TestRoundTripVehicleLogin(t *testing.T) {
 	}
 }
 
-// TestPositionDataLayoutGB 位置数据：经度在前、纬度在后，共 15 字节
+// TestPositionDataLayoutGB 位置数据：国标 9 字节（定位状态 + 经度 + 纬度，经度在前）
 func TestPositionDataLayoutGB(t *testing.T) {
 	d := &PositionData{
 		LocStatus: 0x00,
 		Lon:       116397440, // 116.397440°E
 		Lat:       39909300,  // 39.909300°N
-		Altitude:  5000,
-		Direction: 180,
-		Speed:     600,
 	}
 	b := EncodePositionData(d)
-	if len(b) != 15 {
-		t.Fatalf("position data length = %d, want 15", len(b))
+	if len(b) != 9 {
+		t.Fatalf("position data length = %d, want 9 (GB/T 32960 位置数据不含海拔/方向/速度)", len(b))
 	}
 	if b[0] != 0x00 {
 		t.Errorf("loc status = 0x%02X, want 0x00", b[0])
@@ -126,31 +138,26 @@ func TestPositionDataLayoutGB(t *testing.T) {
 	if got := int32(binary.BigEndian.Uint32(b[5:9])); got != d.Lat {
 		t.Errorf("latitude at offsets 5..9 = %d, want %d (纬度在后)", got, d.Lat)
 	}
-	if got := binary.BigEndian.Uint16(b[9:11]); got != 5000 {
-		t.Errorf("altitude = %d", got)
-	}
-	if got := binary.BigEndian.Uint16(b[11:13]); got != 180 {
-		t.Errorf("direction = %d", got)
-	}
-	if got := binary.BigEndian.Uint16(b[13:15]); got != 600 {
-		t.Errorf("speed = %d", got)
-	}
 }
 
 // TestRoundTripRealtimeInfo 实时信息上报 round-trip（含帧级 + 数据项）
 func TestRoundTripRealtimeInfo(t *testing.T) {
 	vin := "LSGAB52A7DF123456"
 	veh := &VehicleData{
-		Status: 0x01, ChargeStatus: 0x01, Mode: 0x01,
-		Speed: 800, TotalMileage: 100000, Voltage: 35000, Current: 5000,
+		Status: 0x01, ChargeStatus: 0x03, Mode: 0x01,
+		Speed: 800, TotalMileage: 100000, Voltage: 4200, Current: 10500,
 		SOC: 80, DCDCStatus: 0x01, Shift: 0x02, Resistance: 500,
+		AccelPedal: 20, BrakePedal: 0,
 	}
-	pos := &PositionData{LocStatus: 0x00, Lon: 116397440, Lat: 39909300, Altitude: 5000, Direction: 90, Speed: 800}
+	pos := &PositionData{LocStatus: 0x00, Lon: 116397440, Lat: 39909300}
 	items := []RealtimeDataItem{
 		{Type: DataItemVehicle, Data: EncodeVehicleData(veh)},
 		{Type: DataItemPosition, Data: EncodePositionData(pos)},
 	}
-	data := EncodeRealtimeInfo(vin, "260923112233", 3, items)
+	data, err := EncodeRealtimeInfo(vin, "260923112233", 3, items)
+	if err != nil {
+		t.Fatalf("EncodeRealtimeInfo failed: %v", err)
+	}
 
 	pkt, err := Decode(data)
 	if err != nil {
@@ -159,27 +166,34 @@ func TestRoundTripRealtimeInfo(t *testing.T) {
 	if pkt.Header.CmdFlag != MsgTypeRealtimeInfo {
 		t.Errorf("cmd flag = 0x%02X", pkt.Header.CmdFlag)
 	}
-	// 实时信息体：时间6 + 序号2 + 项数2 + 数据项
+	// 实时信息体：时间6(二进制) + 序号2 + 整车20B + 位置9B = 37B（国标无项数/长度头）
 	if got := binary.BigEndian.Uint16(pkt.Body[6:8]); got != 3 {
 		t.Errorf("seq = %d, want 3", got)
 	}
-	if got := binary.BigEndian.Uint16(pkt.Body[8:10]); got != 2 {
-		t.Errorf("item count = %d, want 2", got)
+	if pkt.Header.BodyLen != 37 {
+		t.Errorf("realtime body len = %d, want 37", pkt.Header.BodyLen)
 	}
-	// 第一项：类型1 + 长度2 + 数据
-	if pkt.Body[10] != DataItemVehicle {
-		t.Errorf("item1 type = 0x%02X", pkt.Body[10])
+	// 时间编码为原始二进制而非 BCD：26年 -> 0x1A
+	if pkt.Body[0] != 0x1A {
+		t.Errorf("year byte = 0x%02X, want 0x1A (binary 26, not BCD 0x26)", pkt.Body[0])
 	}
-	vehLen := int(binary.BigEndian.Uint16(pkt.Body[11:13]))
-	if vehLen != 18 {
-		t.Errorf("vehicle data length = %d, want 18", vehLen)
+	// 整车数据 20 字节（含加速/制动踏板）
+	if pkt.Body[8] != 0x01 {
+		t.Errorf("vehicle status = 0x%02X, want 0x01", pkt.Body[8])
+	}
+	// 位置数据起始于 8+20=28 偏移
+	if pkt.Body[28] != 0x00 {
+		t.Errorf("position loc status = 0x%02X, want 0x00", pkt.Body[28])
 	}
 }
 
 // TestHeartbeatAndLogout 心跳/登出帧 round-trip
 func TestHeartbeatAndLogout(t *testing.T) {
 	vin := "LSGAB52A7DF123456"
-	hb := EncodeHeartbeat(vin)
+	hb, err := EncodeHeartbeat(vin)
+	if err != nil {
+		t.Fatalf("EncodeHeartbeat failed: %v", err)
+	}
 	pkt, err := Decode(hb)
 	if err != nil {
 		t.Fatalf("heartbeat decode failed: %v", err)
@@ -188,7 +202,10 @@ func TestHeartbeatAndLogout(t *testing.T) {
 		t.Errorf("heartbeat header mismatch: cmd=0x%02X bodyLen=%d", pkt.Header.CmdFlag, pkt.Header.BodyLen)
 	}
 
-	lo := EncodeVehicleLogout(vin, "260923112233", 9)
+	lo, err := EncodeVehicleLogout(vin, "260923112233", 9)
+	if err != nil {
+		t.Fatalf("EncodeVehicleLogout failed: %v", err)
+	}
 	pkt2, err := Decode(lo)
 	if err != nil {
 		t.Fatalf("logout decode failed: %v", err)

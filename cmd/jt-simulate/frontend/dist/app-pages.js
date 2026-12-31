@@ -111,51 +111,192 @@ function f1253(m){var vc=NI('vehicle_color','车牌颜色','1'),vp=FI('vehicle_p
     default:return vc+vp+loc;
 }}
 // ==================== 设备管理 ====================
+// EASE-03：常用目标地址（config.yaml targets）缓存
+var KNOWN_TARGETS=[];
+async function loadKnownTargets(){
+    if(KNOWN_TARGETS.length)return KNOWN_TARGETS;
+    try{var r=await _fetch(API+'/targets'),d=await r.json();KNOWN_TARGETS=(d.targets||[]).map(function(t){return t.address;}).filter(Boolean);}catch(e){}
+    return KNOWN_TARGETS;
+}
+// EASE-03：目标地址 datalist（常用平台下拉复用）
+function targetDatalist(){
+    return '<datalist id="known-targets"><option value="127.0.0.1:7611">本地演示平台</option>'+
+        KNOWN_TARGETS.map(function(a){return '<option value="'+escH(a)+'"></option>';}).join('')+'</datalist>';
+}
+// EASE-03：一键测通
+async function testTarget(inputId){
+    var input=document.getElementById(inputId);if(!input)return;
+    var addr=input.value.trim();
+    if(!addr){toast('请先填写目标地址','error');return;}
+    toast('正在测通 '+addr+' ...','info');
+    try{
+        var r=await _fetch(API+'/targets/test',{method:'POST',headers:{'Content-Type':'application/json; charset=utf-8'},body:JSON.stringify({address:addr})});
+        var d=await r.json();
+        toast(d.success?d.message:(d.error||'不可达'),d.success?'success':'error');
+    }catch(e){toast('测通请求失败: '+e.message,'error');}
+}
+// EASE-02：批量生成设备
+async function batchCreateDevices(){
+    var overlay=document.createElement('div');
+    overlay.className='modal-overlay';
+    overlay.onclick=function(e){if(e.target===overlay)overlay.remove();};
+    overlay.innerHTML='<div class="modal-content" style="max-width:460px"><div class="modal-header"><h3>'+icon('plus')+'批量生成设备</h3><button class="btn btn-sm" onclick="this.closest(\'.modal-overlay\').remove()">'+btnIcon('close')+'</button></div><div class="modal-body">'+
+        '<div class="form-group"><label>设备数量</label><input type="number" id="batch-count" value="10" min="1" max="1000"></div>'+
+        '<div class="form-group"><label>起始手机号（按位递增）</label><input type="text" id="batch-phone" value="013800000000"></div>'+
+        '<div class="form-group"><label>目标地址</label><input type="text" id="batch-target" value="'+escH(getDefaultTarget())+'"></div>'+
+        '<div class="form-group"><label>协议</label><select id="batch-protocol">'+pO()+'</select></div>'+
+        '<p style="color:#8b92a8;font-size:12px">车牌自动生成「测00001」样式，创建后不自动启动（可用批量启动）。</p>'+
+        '</div><div class="modal-footer"><button class="btn" onclick="this.closest(\'.modal-overlay\').remove()">取消</button> <button class="btn btn-primary" id="batch-ok">开始生成</button></div></div>';
+    document.body.appendChild(overlay);
+    overlay.querySelector('#batch-ok').onclick=async function(){
+        var count=parseInt(overlay.querySelector('#batch-count').value)||10;
+        var phone=overlay.querySelector('#batch-phone').value.trim()||'013800000000';
+        var target=overlay.querySelector('#batch-target').value.trim();
+        var protocol=overlay.querySelector('#batch-protocol').value;
+        overlay.remove();
+        if(!target){toast('请填写目标地址','error');return;}
+        var ok=0,fail=0;
+        for(var i=0;i<count;i++){
+            var p=incrementPhoneJS(phone,i);
+            var cfg={id:p,protocol:protocol,phone:p,plate:'测'+String(i+1).padStart(5,'0'),target_addr:target,location_interval:30,heartbeat_interval:60};
+            try{
+                var r=await _fetch(API+'/devices',{method:'POST',headers:{'Content-Type':'application/json; charset=utf-8'},body:JSON.stringify(cfg)});
+                var d=await r.json();
+                if(d.success)ok++;else fail++;
+            }catch(e){fail++;}
+        }
+        toast('批量创建完成：成功 '+ok+' 台'+(fail?'，失败 '+fail+' 台':''),fail?'error':'success');
+        loadDevices();
+    };
+}
+// 前端手机号递增（与后端 incrementPhone 规则一致：11-20 位数字，进位回退）
+function incrementPhoneJS(base,inc){
+    if(!/^\d{11,20}$/.test(base))return '0138000'+String(10000+inc).slice(-5);
+    var big=BigInt(base)+BigInt(inc);
+    var out=big.toString();
+    if(out.length>base.length)return base.slice(0,base.length-5)+String(10000+inc).slice(-5);
+    while(out.length<base.length)out='0'+out;
+    return out;
+}
+// EASE-02：批量启停/删除（选中集合）
+var devSelected={};
+function toggleDevSelect(id,checked){if(checked)devSelected[id]=true;else delete devSelected[id];updateBatchBar();}
+function updateBatchBar(){
+    var n=Object.keys(devSelected).length,bar=document.getElementById('batch-bar');
+    if(bar){bar.style.display=n?'flex':'none';bar.querySelector('#batch-count-label').textContent='已选 '+n+' 台';}
+}
+async function batchAction(action){
+    var ids=Object.keys(devSelected);
+    if(!ids.length){toast('请先勾选设备','error');return;}
+    if(action==='delete'&&!confirm('确认删除选中的 '+ids.length+' 台设备？'))return;
+    try{
+        var r=await _fetch(API+'/devices/batch/'+action,{method:'POST',headers:{'Content-Type':'application/json; charset=utf-8'},body:JSON.stringify({ids:ids})});
+        var d=await r.json();
+        toast('批量操作完成：成功 '+(d.started||d.stopped||d.deleted||0)+' 台','success');
+        devSelected={};loadDevices();
+    }catch(e){toast('批量操作失败: '+e.message,'error');}
+}
+
+function getDefaultTarget(){
+    try{var v=localStorage.getItem('jt_default_target');if(v)return v;}catch(e){}
+    return '127.0.0.1:7611';
+}
+function getDefaultInterval(){try{return parseInt(localStorage.getItem('jt_default_interval'))||30;}catch(e){return 30;}}
+function getDefaultHeartbeat(){try{return parseInt(localStorage.getItem('jt_default_heartbeat'))||60;}catch(e){return 60;}}
+
+var DEV_SEARCH='';
+function filterDevices(devs){
+    if(!DEV_SEARCH)return devs;
+    var kw=DEV_SEARCH.toLowerCase();
+    return devs.filter(function(d){
+        return (d.id||'').toLowerCase().indexOf(kw)>=0||(d.phone||'').indexOf(kw)>=0||(d.plate||'').indexOf(kw)>=0||(d.protocol||'').indexOf(kw)>=0;
+    });
+}
+
 function renderDevices(){
-    document.getElementById('page-devices').innerHTML=
+    loadKnownTargets().then(function(){
+        document.getElementById('page-devices').innerHTML=
         '<h2 class="page-title">设备管理</h2>'+
-        '<div class="card guide-card"><div style="display:flex;align-items:flex-start;gap:12px"><div style="flex-shrink:0;color:var(--accent)">'+icon('info','card-icon')+'</div><div><div style="color:var(--accent);font-size:13px;font-weight:600;margin-bottom:6px">使用指南</div><div style="color:var(--text-muted);font-size:12px;line-height:1.8">1. 创建设备：填写终端手机号和目标平台地址（默认 <code style="color:var(--accent)">127.0.0.1:7611</code>）<br>2. 启动设备：点击「启动」按钮，设备会自动连接目标平台并发送注册、鉴权、心跳、位置上报<br>3. 如果启动失败：请确认目标平台已启动并监听对应端口<br>4. 启动后可到「消息监控」页面查看实时报文交互</div></div></div></div>'+
+        '<div class="card guide-card"><div style="display:flex;align-items:flex-start;gap:12px"><div style="flex-shrink:0;color:var(--accent)">'+icon('info','card-icon')+'</div><div><div style="color:var(--accent);font-size:13px;font-weight:600;margin-bottom:6px">使用指南</div><div style="color:var(--text-muted);font-size:12px;line-height:1.8">1. 创建设备：填写终端手机号和目标平台地址；没有平台可到「仪表盘」点击「一键体验完整闭环」<br>2. 批量模拟多台车：点击「批量生成」，起始手机号自动递增<br>3. 启动设备：设备会自动连接目标平台并发送注册、鉴权、心跳、位置上报<br>4. 启动后可到「消息监控」页面查看实时报文交互</div></div></div></div>'+
+        targetDatalist()+
         '<div class="grid-2"><div class="card"><h3>'+icon('plus')+'创建设备</h3>'+
         '<div class="form-group"><label>设备ID <span style="color:var(--text-dim);text-transform:none;font-weight:400">（留空自动用手机号）</span></label><input type="text" id="dev-id" placeholder="自动生成"></div>'+
         '<div class="grid-2"><div class="form-group"><label>协议类型</label><select id="dev-protocol">'+pO()+'</select></div><div class="form-group"><label>终端手机号 <span style="color:var(--danger);text-transform:none">*</span></label><input type="text" id="dev-phone" value="013800001234" placeholder="12位数字"></div></div>'+
-        '<div class="grid-2"><div class="form-group"><label>车牌号</label><input type="text" id="dev-plate" value="京A12345"></div><div class="form-group"><label>目标地址 <span style="color:var(--text-dim);font-weight:400;text-transform:none">（平台监听地址）</span></label><input type="text" id="dev-target" value="127.0.0.1:7611" placeholder="如 127.0.0.1:7611"></div></div>'+
-        '<div class="grid-2"><div class="form-group"><label>上报间隔(秒)</label><input type="number" id="dev-interval" value="30" min="1"></div><div class="form-group"><label>心跳间隔(秒)</label><input type="number" id="dev-heartbeat" value="60" min="1"></div></div>'+
-        '<button class="btn btn-primary" onclick="createDevice()">'+btnIcon('plus')+'创建设备</button></div>'+
-        '<div class="card"><h3>'+icon('devices')+'设备列表 <button class="btn btn-sm" onclick="loadDevices()" style="margin-left:8px" id="dev-refresh-btn">'+btnIcon('refresh')+'刷新</button></h3><div id="dev-list"><p style="color:#888">加载中...</p></div></div></div>';
-    loadDevices();
-    devTimer=setInterval(loadDevices,5000);
+        '<div class="grid-2"><div class="form-group"><label>车牌号</label><input type="text" id="dev-plate" value="京A12345"></div><div class="form-group" style="display:flex;gap:6px;align-items:flex-end"><div style="flex:1"><label>目标地址（平台监听地址）</label><input type="text" id="dev-target" value="'+escH(getDefaultTarget())+'" list="known-targets" placeholder="如 127.0.0.1:7611"></div><button class="btn btn-sm" onclick="testTarget(\'dev-target\')" title="TCP 握手测通">'+btnIcon('link')+'测通</button></div></div>'+
+        '<div class="grid-2"><div class="form-group"><label>上报间隔(秒)</label><input type="number" id="dev-interval" value="'+getDefaultInterval()+'" min="1"></div><div class="form-group"><label>心跳间隔(秒)</label><input type="number" id="dev-heartbeat" value="'+getDefaultHeartbeat()+'" min="1"></div></div>'+
+        '<button class="btn btn-primary" onclick="createDevice()">'+btnIcon('plus')+'创建设备</button> '+
+        '<button class="btn" onclick="batchCreateDevices()">'+btnIcon('bolt')+'批量生成</button>'+
+        '<details style="margin-top:12px"><summary style="color:#8b92a8;font-size:12px;cursor:pointer">高级参数（VIN / ICCID / 制造商 / IMEI / 起始坐标，UX-08）</summary>'+
+        '<div class="grid-2" style="margin-top:8px">'+FI('vin','VIN(17位，2019注册)','')+FI('iccid','ICCID(20位)','')+FI('imei','IMEI(15位，2019鉴权)','')+FI('auth_code','鉴权码','')+'</div>'+
+        '<div class="grid-2">'+NI('start_lat','起始纬度','39.9093')+NI('start_lon','起始经度','116.3974')+'</div></details>'+
+        '</div>'+
+        '<div class="card"><h3>'+icon('devices')+'设备列表 <button class="btn btn-sm" onclick="loadDevices()" style="margin-left:8px" id="dev-refresh-btn">'+btnIcon('refresh')+'刷新</button>'+
+        '<input type="text" id="dev-search" placeholder="搜索 ID/手机号/车牌/协议" oninput="DEV_SEARCH=this.value;loadDevices()" style="margin-left:10px;padding:4px 10px;background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.12);border-radius:6px;color:#ddd;font-size:12px;width:180px">'+
+        '</h3><div id="batch-bar" style="display:none;align-items:center;gap:8px;margin-bottom:10px;padding:8px 10px;background:rgba(79,195,247,0.08);border-radius:8px;font-size:12px"><span id="batch-count-label" style="color:var(--accent)"></span><button class="btn btn-sm btn-primary" onclick="batchAction(\'start\')">批量启动</button><button class="btn btn-sm" onclick="batchAction(\'stop\')">批量停止</button><button class="btn btn-sm btn-danger" onclick="batchAction(\'delete\')">批量删除</button></div><div id="dev-list"><p style="color:#888">加载中...</p></div></div></div>';
+        // SEC-05：事件委托替代内联 onclick 字符串拼接
+        var listEl=document.getElementById('dev-list');
+        listEl.addEventListener('click',function(e){
+            var btn=e.target.closest('button[data-action]');
+            if(!btn)return;
+            var id=btn.getAttribute('data-id');
+            var action=btn.getAttribute('data-action');
+            if(action==='start')startDevice(id);
+            else if(action==='stop')stopDevice(id);
+            else if(action==='detail')showDeviceDetail(id);
+            else if(action==='delete')confirmDelDevice(id);
+        });
+        loadDevices();
+        devTimer=setInterval(loadDevices,5000);
+    });
 }
 async function createDevice(){
     var cfg={id:document.getElementById('dev-id').value,protocol:document.getElementById('dev-protocol').value,phone:document.getElementById('dev-phone').value,plate:document.getElementById('dev-plate').value,target_addr:document.getElementById('dev-target').value,location_interval:parseInt(document.getElementById('dev-interval').value)||30,heartbeat_interval:parseInt(document.getElementById('dev-heartbeat').value)||60};
+    // UX-08：高级参数（存在即提交）
+    var adv={vin:'vin',iccid:'iccid',imei:'imei',auth_code:'auth_code'};
+    Object.keys(adv).forEach(function(k){var el=document.getElementById('f-'+adv[k]);if(el&&el.value.trim())cfg[k]=el.value.trim();});
+    ['start_lat','start_lon'].forEach(function(k){var el=document.getElementById('f-'+k);if(el&&parseFloat(el.value))cfg[k]=parseFloat(el.value);});
     if(!cfg.phone){toast('请填写终端手机号','error');return;}
+    if(cfg.vin&&!/^[A-HJ-NPR-Z0-9]{17}$/i.test(cfg.vin)){toast('VIN 必须为 17 位（不含 I/O/Q）','error');return;}
     try{var r=await _fetch(API+'/devices',{method:'POST',headers:{'Content-Type':'application/json; charset=utf-8'},body:JSON.stringify(cfg)});var d=await r.json();if(d.success){toast('设备创建成功','success');loadDevices();}else toast('创建失败: '+(d.error||'未知错误'),'error');}catch(e){toast('请求失败: '+e.message,'error');}
 }
 async function loadDevices(){
     try{
         var r=await _fetch(API+'/devices'),d=await r.json(),list=document.getElementById('dev-list');if(!list)return;
-        if(!d.devices||d.devices.length===0){list.innerHTML='<div class="empty-state">'+icon('empty','empty-icon')+'<p>暂无设备，请在左侧创建</p></div>';return;}
-        var h='<table><thead><tr><th>ID</th><th>协议</th><th>手机号</th><th>车牌</th><th>目标地址</th><th>上报间隔</th><th>状态</th><th>操作</th></tr></thead><tbody>';
-        d.devices.forEach(function(dev){
+        var devs=filterDevices(d.devices||[]);
+        if(devs.length===0){list.innerHTML='<div class="empty-state">'+icon('empty','empty-icon')+'<p>'+(DEV_SEARCH?'无匹配设备':'暂无设备，请在左侧创建')+'</p></div>';return;}
+        var h='<table><thead><tr><th style="width:28px"><input type="checkbox" onchange="toggleSelectAll(this)"></th><th>ID</th><th>协议</th><th>手机号</th><th>车牌</th><th>目标地址</th><th>上报间隔</th><th>状态</th><th>操作</th></tr></thead><tbody>';
+        devs.forEach(function(dev){
             var isOnline=dev.state==='online';var isConnecting=dev.state==='connecting';
-            var btnStart=(isOnline||isConnecting)?'<button class="btn btn-sm" disabled>'+(isConnecting?'连接中':'已启动')+'</button>':'<button class="btn btn-sm btn-primary" onclick="startDevice(\''+dev.id+'\')">'+btnIcon('play')+'启动</button>';
-            var btnStop=(isOnline||isConnecting)?'<button class="btn btn-sm btn-danger" onclick="stopDevice(\''+dev.id+'\')">'+btnIcon('stop')+'停止</button>':'<button class="btn btn-sm" disabled>已停止</button>';
-            var btnDetail='<button class="btn btn-sm" onclick="showDeviceDetail(\''+dev.id+'\')" title="查看详情">'+btnIcon('eye')+'</button>';
-            var btnDel='<button class="btn btn-sm btn-danger" onclick="confirmDelDevice(\''+dev.id+'\')" title="删除">'+btnIcon('trash')+'</button>';
-            h+='<tr><td>'+escH(dev.id)+'</td><td>'+escH(dev.protocol)+'</td><td>'+escH(dev.phone)+'</td><td>'+escH(dev.plate)+'</td><td style="font-size:12px;color:#8b92a8">'+escH(dev.target||'-')+'</td><td>'+(dev.interval||30)+'s</td><td>'+stateBadge(dev.state)+'</td><td style="white-space:nowrap">'+btnStart+' '+btnStop+' '+btnDetail+' '+btnDel+'</td></tr>';
+            var escId=escH(dev.id);
+            var btnStart=(isOnline||isConnecting)?'<button class="btn btn-sm" disabled>'+(isConnecting?'连接中':'已启动')+'</button>':'<button class="btn btn-sm btn-primary" data-action="start" data-id="'+escId+'">'+btnIcon('play')+'启动</button>';
+            var btnStop=(isOnline||isConnecting)?'<button class="btn btn-sm btn-danger" data-action="stop" data-id="'+escId+'">'+btnIcon('stop')+'停止</button>':'<button class="btn btn-sm" disabled>已停止</button>';
+            var btnDetail='<button class="btn btn-sm" data-action="detail" data-id="'+escId+'" title="查看详情">'+btnIcon('eye')+'</button>';
+            var btnDel='<button class="btn btn-sm btn-danger" data-action="delete" data-id="'+escId+'" title="删除">'+btnIcon('trash')+'</button>';
+            var checked=devSelected[dev.id]?' checked':'';
+            h+='<tr><td><input type="checkbox" onchange="toggleDevSelect(\''+escId+'\',this.checked)"'+checked+'></td><td>'+escId+'</td><td>'+escH(dev.protocol)+'</td><td>'+escH(dev.phone)+'</td><td>'+escH(dev.plate)+'</td><td style="font-size:12px;color:#8b92a8">'+escH(dev.target||'-')+'</td><td>'+(dev.interval||30)+'s</td><td>'+stateBadge(dev.state)+'</td><td style="white-space:nowrap">'+btnStart+' '+btnStop+' '+btnDetail+' '+btnDel+'</td></tr>';
         });
         h+='</tbody></table>';list.innerHTML=h;
     }catch(e){var el=document.getElementById('dev-list');if(el)el.innerHTML='<p style="color:#ef5350">加载失败</p>';}
+}
+function toggleSelectAll(cb){
+    document.querySelectorAll('#dev-list tbody input[type=checkbox]').forEach(function(el){el.checked=cb.checked;var id=el.getAttribute('onchange').match(/'([^']*)'/);if(id)toggleDevSelect(id[1],cb.checked);});
 }
 function confirmDelDevice(id){
     var overlay=document.createElement('div');
     overlay.className='modal-overlay';
     overlay.onclick=function(e){if(e.target===overlay)overlay.remove();};
-    overlay.innerHTML='<div class="modal-content" style="max-width:400px"><div class="modal-header"><h3>'+icon('warning')+'确认删除</h3></div><div class="modal-body"><p style="color:#ccc;font-size:14px">确定要删除设备 <b style="color:var(--accent)">'+escH(id)+'</b> 吗？此操作不可撤销。</p></div><div class="modal-footer"><button class="btn" onclick="this.closest(\'.modal-overlay\').remove()">取消</button> <button class="btn btn-danger" onclick="delDevice(\''+id+'\');this.closest(\'.modal-overlay\').remove()">确认删除</button></div></div>';
+    var body=document.createElement('div');
+    body.className='modal-content';body.style.maxWidth='400px';
+    body.innerHTML='<div class="modal-header"><h3>'+icon('warning')+'确认删除</h3></div><div class="modal-body"><p style="color:#ccc;font-size:14px">确定要删除设备 <b style="color:var(--accent)"></b> 吗？此操作不可撤销。</p></div><div class="modal-footer"><button class="btn">取消</button> <button class="btn btn-danger">确认删除</button></div>';
+    body.querySelector('.modal-body b').textContent=id; // SEC-05：textContent 注入
+    body.querySelector('.btn').onclick=function(){overlay.remove();};
+    body.querySelector('.btn-danger').onclick=function(){delDevice(id);overlay.remove();};
+    overlay.appendChild(body);
     document.body.appendChild(overlay);
 }
 async function showDeviceDetail(id){
     try{
-        var r=await _fetch(API+'/devices/'+id);var d=await r.json();
+        var r=await _fetch(API+'/devices/'+encodeURIComponent(id));var d=await r.json();
         var overlay=document.createElement('div');
         overlay.className='modal-overlay';
         overlay.onclick=function(e){if(e.target===overlay)overlay.remove();};
@@ -182,7 +323,7 @@ async function showDeviceDetail(id){
 }
 async function startDevice(id){
     try{
-        var r=await _fetch(API+'/devices/'+id+'/start',{method:'POST'});
+        var r=await _fetch(API+'/devices/'+encodeURIComponent(id)+'/start',{method:'POST'});
         var d=await r.json();
         if(d.success){toast(d.message||'设备已启动','success');}
         else{
@@ -193,24 +334,32 @@ async function startDevice(id){
     }catch(e){toast(e.message,'error');}
 }
 async function stopDevice(id){
-    try{var r=await _fetch(API+'/devices/'+id+'/stop',{method:'POST'});var d=await r.json();if(d.success)toast('设备已停止','success');else toast(d.error||'停止失败','error');loadDevices();}catch(e){toast(e.message,'error');}
+    try{var r=await _fetch(API+'/devices/'+encodeURIComponent(id)+'/stop',{method:'POST'});var d=await r.json();if(d.success)toast('设备已停止','success');else toast(d.error||'停止失败','error');loadDevices();}catch(e){toast(e.message,'error');}
 }
 async function delDevice(id){
-    try{var r=await _fetch(API+'/devices/'+id,{method:'DELETE'});var d=await r.json();if(d.success)toast('设备已删除','success');else toast(d.error||'删除失败','error');loadDevices();}catch(e){toast(e.message,'error');}
+    try{var r=await _fetch(API+'/devices/'+encodeURIComponent(id),{method:'DELETE'});var d=await r.json();if(d.success)toast('设备已删除','success');else toast(d.error||'删除失败','error');loadDevices();}catch(e){toast(e.message,'error');}
 }
 function showConnectionHelp(id){
     var overlay=document.createElement('div');
     overlay.className='modal-overlay';
     overlay.onclick=function(e){if(e.target===overlay)overlay.remove();};
-    overlay.innerHTML='<div class="modal-content"><div class="modal-header"><h3>'+icon('info')+'连接失败 - 排查指南</h3><button class="btn btn-sm" onclick="this.closest(\'.modal-overlay\').remove()">'+btnIcon('close')+'</button></div><div class="modal-body"><div style="padding:14px;background:var(--danger-bg);border-radius:var(--radius-sm);border-left:3px solid var(--danger);margin-bottom:16px"><p style="color:var(--danger);font-size:13px;margin:0">设备无法连接到目标平台，请按以下步骤排查：</p></div><ol style="color:#ccc;font-size:13px;line-height:2;padding-left:20px"><li><b>检查目标平台是否已启动</b> - 确认目标平台（如 JTE）正在运行并监听对应端口</li><li><b>检查端口是否正确</b> - 默认端口 7611（JT/T 808），请确认与目标平台配置一致</li><li><b>检查防火墙设置</b> - 确保防火墙未阻止该端口</li><li><b>检查网络连通性</b> - 可用 telnet 127.0.0.1 7611 测试</li></ol><p style="color:#8b92a8;font-size:12px;margin-top:12px">设备ID: '+escH(id)+'</p></div><div class="modal-footer"><button class="btn btn-primary" onclick="this.closest(\'.modal-overlay\').remove()">我知道了</button></div></div>';
+    overlay.innerHTML='<div class="modal-content"><div class="modal-header"><h3>'+icon('info')+'连接失败 - 排查指南</h3><button class="btn btn-sm" onclick="this.closest(\'.modal-overlay\').remove()">'+btnIcon('close')+'</button></div><div class="modal-body"><div style="padding:14px;background:var(--danger-bg);border-radius:var(--radius-sm);border-left:3px solid var(--danger);margin-bottom:16px"><p style="color:var(--danger);font-size:13px;margin:0">设备无法连接到目标平台，请按以下步骤排查：</p></div><ol style="color:#ccc;font-size:13px;line-height:2;padding-left:20px"><li><b>想先跑通流程？</b> 到「仪表盘」点击「一键体验完整闭环」，内置演示平台即刻可用，无需外部环境</li><li><b>检查目标平台是否已启动</b> - 确认目标平台正在运行并监听对应端口</li><li><b>检查端口是否正确</b> - 常见端口 7611（JT/T 808），可用旁边「测通」按钮快速验证</li><li><b>检查防火墙设置</b> - 确保防火墙未阻止该端口</li></ol><p style="color:#8b92a8;font-size:12px;margin-top:12px">设备ID: '+escH(id)+'</p></div><div class="modal-footer"><button class="btn btn-primary" onclick="this.closest(\'.modal-overlay\').remove()">我知道了</button></div></div>';
     document.body.appendChild(overlay);
 }
 // ==================== 消息监控 ====================
+var monitorPaused=false,monitorFilterDir='',monitorFilterKW='',monitorReconnectTimer=null;
+var MONITOR_SAMPLES={jt808:'7E0200001C013800001234000100000000000000000260F7B406F015581388003C00B4260923142409BC7E',jt809:'23235C003100000000000000000000000000005B000000000000000000000000000000000000004F',gbt32960:'232301FE4C534A413132333435363738393031323301000728010101010101010001E240F100010028'};
 function renderMonitor(){
     document.getElementById('page-monitor').innerHTML=
         '<h2 class="page-title">消息监控</h2>'+
-        '<div class="card guide-card"><div style="display:flex;align-items:flex-start;gap:12px"><div style="flex-shrink:0;color:var(--accent)">'+icon('info','card-icon')+'</div><div><div style="color:var(--accent);font-size:13px;font-weight:600;margin-bottom:6px">使用指南</div><div style="color:var(--text-muted);font-size:12px;line-height:1.8">1. 选择要监控的设备，点击「开始监控」<br>2. 系统会实时显示该设备收发的所有报文<br>3. [UP] 表示终端上报消息，[DOWN] 表示平台下发消息<br>4. 点击报文可查看详细解析</div></div></div></div>'+
-        '<div class="card"><div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap"><div class="form-group" style="flex:1;min-width:200px"><label>监控设备</label><select id="monitor-device"><option value="">全部设备</option></select></div><button class="btn btn-primary" id="monitor-start-btn" onclick="startMonitor()">'+btnIcon('play')+'开始监控</button><button class="btn btn-danger hidden" id="monitor-stop-btn" onclick="stopMonitor()">'+btnIcon('stop')+'停止监控</button><button class="btn btn-sm" onclick="clearMonitor()">清空</button><span id="monitor-count" style="color:var(--text-muted);font-size:13px;margin-left:auto">共 0 条</span></div>'+
+        '<div class="card guide-card"><div style="display:flex;align-items:flex-start;gap:12px"><div style="flex-shrink:0;color:var(--accent)">'+icon('info','card-icon')+'</div><div><div style="color:var(--accent);font-size:13px;font-weight:600;margin-bottom:6px">使用指南</div><div style="color:var(--text-muted);font-size:12px;line-height:1.8">1. 选择要监控的设备，点击「开始监控」（最多保留最新 '+MONITOR_LIMIT+' 条）<br>2. [UP] 表示终端上报消息，[DOWN] 表示平台下发消息<br>3. 支持暂停滚屏、方向/关键字筛选、点击报文查看解析详情、导出抓包日志<br>4. 连接断开会自动重连（EASE-04）</div></div></div></div>'+
+        '<div class="card"><div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><div class="form-group" style="flex:1;min-width:180px"><label>监控设备</label><select id="monitor-device"><option value="">全部设备</option></select></div>'+
+        '<button class="btn btn-primary" id="monitor-start-btn" onclick="startMonitor()">'+btnIcon('play')+'开始监控</button><button class="btn btn-danger hidden" id="monitor-stop-btn" onclick="stopMonitor()">'+btnIcon('stop')+'停止监控</button>'+
+        '<button class="btn btn-sm" id="monitor-pause-btn" onclick="toggleMonitorPause()">暂停滚屏</button>'+
+        '<select id="monitor-dir-filter" onchange="monitorFilterDir=this.value;renderMonitorList()" style="padding:5px 8px;background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.12);border-radius:6px;color:#ddd;font-size:12px"><option value="">全部方向</option><option value="up">仅上行</option><option value="down">仅下行</option></select>'+
+        '<input type="text" id="monitor-kw" placeholder="关键字过滤（ID/手机号/hex）" oninput="monitorFilterKW=this.value.toLowerCase();renderMonitorList()" style="padding:5px 8px;background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.12);border-radius:6px;color:#ddd;font-size:12px;width:170px">'+
+        '<button class="btn btn-sm" onclick="clearMonitor()">清空</button><button class="btn btn-sm" onclick="exportMonitor()">导出JSON</button>'+
+        '<span id="monitor-count" style="color:var(--text-muted);font-size:13px;margin-left:auto">共 0 条</span></div>'+
         '<div id="monitor-list" style="margin-top:16px;max-height:600px;overflow-y:auto;font-family:Consolas,monospace;font-size:12px">'+
         '<p style="color:#888;padding:20px;text-align:center">点击「开始监控」查看实时报文</p></div></div>';
     loadMonitorDevices();
@@ -218,43 +367,182 @@ function renderMonitor(){
 async function loadMonitorDevices(){
     try{var r=await _fetch(API+'/devices'),d=await r.json();var sel=document.getElementById('monitor-device');if(!sel)return;d.devices.forEach(function(dev){var o=document.createElement('option');o.value=dev.id;o.textContent=dev.id+' ('+dev.protocol+')';sel.appendChild(o);});}catch(e){}
 }
+function toggleMonitorPause(){
+    monitorPaused=!monitorPaused;
+    var btn=document.getElementById('monitor-pause-btn');
+    if(btn)btn.textContent=monitorPaused?'恢复滚屏':'暂停滚屏';
+}
+function renderMonitorList(){
+    var list=document.getElementById('monitor-list');if(!list)return;
+    list.innerHTML='';
+    var shown=0;
+    monitorMsgs.forEach(function(msg){
+        if(!monitorMsgMatch(msg))return;
+        list.appendChild(buildMonitorRow(msg));
+        shown++;
+    });
+    list.scrollTop=list.scrollHeight;
+    var c=document.getElementById('monitor-count');if(c)c.textContent='共 '+shown+' 条';
+}
+function monitorMsgMatch(msg){
+    if(monitorFilterDir&&msg.direction!==monitorFilterDir)return false;
+    if(monitorFilterKW){
+        var hay=(String(msg.phone||'')+' '+(msg.msg_id||'')+' '+(msg.msg_name||'')+' '+(msg.hex||'')).toLowerCase();
+        if(hay.indexOf(monitorFilterKW)<0)return false;
+    }
+    return true;
+}
+function exportMonitor(){
+    var data=monitorMsgs.filter(monitorMsgMatch);
+    if(!data.length){toast('无可导出的消息','error');return;}
+    var blob=new Blob([JSON.stringify(data,null,2)],{type:'application/json'});
+    var a=document.createElement('a');
+    a.href=URL.createObjectURL(blob);
+    a.download='jt-monitor-'+new Date().toISOString().replace(/[:.]/g,'-')+'.json';
+    a.click();
+    URL.revokeObjectURL(a.href);
+    toast('已导出 '+data.length+' 条消息','success');
+}
 function startMonitor(){
     if(ws)ws.close();
-    var dev=document.getElementById('monitor-device').value;
-var url=_wsUrl('/api/v1/ws/monitor');
-if(dev)url+=(AUTH_TOKEN?'&':'?')+'device='+dev;
+    monitorPaused=false;
+    monitorMsgs=[];
+    var list=document.getElementById('monitor-list');if(list)list.innerHTML='';
+    connectMonitorWS(false);
+}
+function connectMonitorWS(isReconnect){
+    var dev=document.getElementById('monitor-device')?document.getElementById('monitor-device').value:'';
+    var url=_wsUrl('/api/v1/ws/monitor');
+    if(dev)url+=(AUTH_TOKEN?'&':'?')+'device='+encodeURIComponent(dev);
     ws=new WebSocket(url);
-    ws.onopen=function(){toast('监控已启动','success');document.getElementById('monitor-start-btn').classList.add('hidden');document.getElementById('monitor-stop-btn').classList.remove('hidden');monitorMsgs=[];};
-    ws.onmessage=function(e){var msg=JSON.parse(e.data);monitorMsgs.push(msg);renderMonitorMsg(msg);var c=document.getElementById('monitor-count');if(c)c.textContent='共 '+monitorMsgs.length+' 条';};
-    ws.onclose=function(){toast('监控已停止','info');document.getElementById('monitor-start-btn').classList.remove('hidden');document.getElementById('monitor-stop-btn').classList.add('hidden');};
+    ws.onopen=function(){
+        if(monitorReconnectTimer){clearTimeout(monitorReconnectTimer);monitorReconnectTimer=null;}
+        toast(isReconnect?'监控已重连':'监控已启动','success');
+        document.getElementById('monitor-start-btn').classList.add('hidden');
+        document.getElementById('monitor-stop-btn').classList.remove('hidden');
+    };
+    ws.onmessage=function(e){
+        var msg;
+        try{msg=JSON.parse(e.data);}catch(err){return;} // JSON.parse 容错（UX-01）
+        monitorMsgs.push(msg);
+        if(monitorMsgs.length>MONITOR_LIMIT)monitorMsgs.shift(); // 环形缓存
+        if(monitorPaused)return;
+        if(!monitorMsgMatch(msg))return;
+        var list=document.getElementById('monitor-list');if(!list)return;
+        // 超限时移除最早 DOM 节点
+        var rows=list.children;
+        var visible=0;for(var i=0;i<rows.length;i++){if(rows[i].className==='monitor-row')visible++;}
+        list.appendChild(buildMonitorRow(msg));
+        if(visible>MONITOR_LIMIT){for(var j=0;j<rows.length;j++){if(rows[j].className==='monitor-row'){rows[j].remove();break;}}}
+        list.scrollTop=list.scrollHeight;
+        var c=document.getElementById('monitor-count');if(c)c.textContent='共 '+monitorMsgs.length+' 条';
+    };
+    ws.onclose=function(){
+        document.getElementById('monitor-start-btn').classList.remove('hidden');
+        document.getElementById('monitor-stop-btn').classList.add('hidden');
+        if(monitorReconnectTimer)return; // 已有重连任务在等待
+        // ARCH-02：自动重连（最多 10 次，间隔 3s；离开监控页时自动放弃）
+        var attempts=0;
+        var iv=setInterval(function(){
+            attempts++;
+            if(attempts>10||document.querySelector('#page-monitor.hidden')){
+                clearInterval(iv);monitorReconnectTimer=null;
+                if(attempts>10)toast('监控已断开（自动重连失败，请手动重新开始）','error');
+                return;
+            }
+            toast('监控断开，第 '+attempts+' 次自动重连...','info');
+            connectMonitorWS(true);
+        },3000);
+        monitorReconnectTimer=iv;
+    };
     ws.onerror=function(){toast('监控连接失败','error');};
 }
-function stopMonitor(){if(ws){ws.close();ws=null;}}
+function stopMonitor(){
+    if(monitorReconnectTimer){clearInterval(monitorReconnectTimer);monitorReconnectTimer=null;}
+    if(ws){ws.close();ws=null;}
+    toast('监控已停止','info');
+}
 function clearMonitor(){monitorMsgs=[];var list=document.getElementById('monitor-list');if(list)list.innerHTML='<p style="color:#888;padding:20px;text-align:center">已清空</p>';var c=document.getElementById('monitor-count');if(c)c.textContent='共 0 条';}
-function renderMonitorMsg(msg){
-    var list=document.getElementById('monitor-list');if(!list)return;
+function buildMonitorRow(msg){
+    // UX-01：显示 phone/msg_id/msg_name（Hub 下发的是 phone 而非 device_id）
     var dir=msg.direction==='up'?'<span style="color:#4fc3f7">[UP]</span>':'<span style="color:#81c784">[DOWN]</span>';
-    var time=escH(msg.time||''); // hub 下发的 time 为 "15:04:05.000" 格式化字符串
+    var time=escH(msg.time||'');
     var hex=(msg.hex||'').substring(0,80);
     var div=document.createElement('div');
+    div.className='monitor-row';
     div.style.cssText='padding:6px 8px;border-bottom:1px solid rgba(255,255,255,0.05);cursor:pointer';
-    div.innerHTML=dir+' <span style="color:#888">'+time+'</span> <span style="color:#ccc">'+escH(msg.device_id||'')+'</span> <span style="color:#aaa">'+escH(msg.protocol||'')+'</span> <span style="color:#66bb6a">'+escH(hex)+'</span>';
-    list.appendChild(div);
-    list.scrollTop=list.scrollHeight;
+    div.innerHTML=dir+' <span style="color:#888">'+time+'</span> <span style="color:#ccc">'+escH(msg.phone||msg.device_id||'')+'</span> <span style="color:#aaa">'+escH(msg.protocol||'')+'</span> <span style="color:#4fc3f7">'+escH(msg.msg_id||'')+' '+escH(msg.msg_name||'')+'</span> <span style="color:#66bb6a">'+escH(hex)+'</span>';
+    // UX-01：点击报文弹出解析详情
+    div.onclick=function(){
+        if(!msg.hex)return;
+        showAnalyzeModal(msg.protocol||'jt808',msg.hex);
+    };
+    return div;
+}
+function showAnalyzeModal(protocol,hex){
+    var overlay=document.createElement('div');
+    overlay.className='modal-overlay';
+    overlay.onclick=function(e){if(e.target===overlay)overlay.remove();};
+    var content=document.createElement('div');
+    content.className='modal-content';
+    content.innerHTML='<div class="modal-header"><h3>'+icon('search')+'报文解析详情</h3><button class="btn btn-sm" onclick="this.closest(\'.modal-overlay\').remove()">'+btnIcon('close')+'</button></div><div class="modal-body"><div id="monitor-analyze-body"><p style="color:#888">解析中...</p></div></div><div class="modal-footer"><button class="btn btn-primary" onclick="gotoPage(\'workshop\')">到工坊深入分析</button></div>';
+    overlay.appendChild(content);
+    document.body.appendChild(overlay);
+    _fetch(API+'/workshop/analyze',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({protocol:protocol,hex:hex})})
+        .then(function(r){return r.json();})
+        .then(function(d){
+            var el=content.querySelector('#monitor-analyze-body');
+            if(d.success){
+                el.innerHTML='<div style="margin-bottom:8px"><span style="color:#888;font-size:13px">消息ID: </span><span style="color:#4fc3f7">'+escH(d.msg_id)+'</span> <span style="color:#888;margin-left:12px;font-size:13px">名称: </span><span style="color:#66bb6a">'+escH(d.msg_name)+'</span></div><pre class="result-pre">'+escH(JSON.stringify(d.parsed,null,2))+'</pre>';
+            }else{
+                el.innerHTML='<p style="color:#ef5350">'+escH(d.error||'解析失败')+'</p>';
+            }
+        })
+        .catch(function(e){toast('解析失败: '+e.message,'error');});
 }
 
 // ==================== 压力测试 ====================
 function renderStress(){
-    document.getElementById('page-stress').innerHTML=
+    loadKnownTargets().then(function(){
+        document.getElementById('page-stress').innerHTML=
         '<h2 class="page-title">压力测试</h2>'+
-        '<div class="card guide-card"><div style="display:flex;align-items:flex-start;gap:12px"><div style="flex-shrink:0;color:var(--accent)">'+icon('info','card-icon')+'</div><div><div style="color:var(--accent);font-size:13px;font-weight:600;margin-bottom:6px">使用指南</div><div style="color:var(--text-muted);font-size:12px;line-height:1.8">1. 设置设备数量和测试时长<br>2. 填写目标平台地址（默认 127.0.0.1:7611）<br>3. 点击「开始压测」，系统会模拟大量设备同时连接<br>4. 实时查看发送/接收消息数、成功率等指标</div></div></div></div>'+
+        '<div class="card guide-card"><div style="display:flex;align-items:flex-start;gap:12px"><div style="flex-shrink:0;color:var(--accent)">'+icon('info','card-icon')+'</div><div><div style="color:var(--accent);font-size:13px;font-weight:600;margin-bottom:6px">使用指南</div><div style="color:var(--text-muted);font-size:12px;line-height:1.8">1. 选择预设档位或手动设置设备数量/时长<br>2. 填写目标平台地址，建议先「测通」<br>3. 点击「开始压测」，运行中可实时查看 QPS/延迟并随时停止<br>4. 高于 2000 台并发会对目标平台产生显著压力，请确认环境</div></div></div></div>'+
+        targetDatalist()+
         '<div class="grid-2"><div class="card"><h3>'+icon('bolt')+'压测配置</h3>'+
-        '<div class="form-group"><label>设备数量</label><input type="number" id="stress-count" value="10" min="1" max="1000"></div>'+
-        '<div class="form-group"><label>测试时长(秒)</label><input type="number" id="stress-duration" value="60" min="1" max="3600"></div>'+
-        '<div class="form-group"><label>目标地址</label><input type="text" id="stress-target" value="127.0.0.1:7611"></div>'+
-        '<div class="form-group"><label>协议</label><select id="stress-protocol">'+pO()+'</select></div>'+
-        '<button class="btn btn-primary" id="stress-start-btn" onclick="startStress()">'+btnIcon('bolt')+'开始压测</button></div>'+
+        '<div style="display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap">'+
+        '<button class="btn btn-sm" onclick="stressPreset(10,30,10)">快速冒烟（10台·30s）</button>'+
+        '<button class="btn btn-sm" onclick="stressPreset(100,120,20)">日常联调（100台·2min）</button>'+
+        '<button class="btn btn-sm" onclick="stressPreset(1000,300,20)">高并发压测（1000台·5min）</button></div>'+
+        '<div class="grid-2"><div class="form-group"><label>设备数量（≤10000）</label><input type="number" id="stress-count" value="10" min="1" max="10000"></div><div class="form-group"><label>测试时长(秒，≤3600)</label><input type="number" id="stress-duration" value="60" min="1" max="3600"></div></div>'+
+        '<div class="grid-2"><div class="form-group" style="display:flex;gap:6px;align-items:flex-end"><div style="flex:1"><label>目标地址</label><input type="text" id="stress-target" value="'+escH(getDefaultTarget())+'" list="known-targets"></div><button class="btn btn-sm" onclick="testTarget(\'stress-target\')">'+btnIcon('link')+'测通</button></div>'+
+        '<div class="form-group"><label>协议</label><select id="stress-protocol">'+pO()+'</select></div></div>'+
+        '<div id="stress-estimate" style="color:#8b92a8;font-size:12px;margin-bottom:10px"></div>'+
+        '<button class="btn btn-primary" id="stress-start-btn" onclick="startStress()">'+btnIcon('bolt')+'开始压测</button> '+
+        '<button class="btn btn-danger" id="stress-stop-btn" onclick="stopStress()">'+btnIcon('stop')+'停止压测</button></div>'+
         '<div class="card"><h3>'+icon('chart')+'压测结果</h3><div id="stress-result"><p style="color:#888">尚未开始压测</p></div></div></div>';
+        updateStressEstimate();
+        document.getElementById('stress-count').addEventListener('input',updateStressEstimate);
+        document.getElementById('stress-duration').addEventListener('input',updateStressEstimate);
+        updateStressStatus(); // UX-04：进入页面恢复运行状态
+        stressTimer=setInterval(updateStressStatus,2000);
+    });
+}
+// EASE-07：预设档位
+function stressPreset(count,dur,interval){
+    document.getElementById('stress-count').value=count;
+    document.getElementById('stress-duration').value=dur;
+    updateStressEstimate();
+    toast('已套用预设档位','info');
+}
+// EASE-07：实时风险预估
+function updateStressEstimate(){
+    var el=document.getElementById('stress-estimate');if(!el)return;
+    var count=parseInt(document.getElementById('stress-count').value)||0;
+    var dur=parseInt(document.getElementById('stress-duration').value)||0;
+    var qps=count/30; // 默认 30s 上报间隔
+    var est=qps*dur;
+    var warn=count>2000?'<span style="color:#ef5350;font-weight:600">⚠ 高并发：将建立 '+count+' 条 TCP 连接，确认目标环境可承受！</span>':'';
+    el.innerHTML='预计每秒消息数 ≈ '+qps.toFixed(1)+' · 预计总消息 ≈ '+Math.round(est).toLocaleString()+' · TCP 连接数 = '+count+' '+warn;
 }
 async function startStress(){
     var cfg={device_count:parseInt(document.getElementById('stress-count').value)||10,duration:parseInt(document.getElementById('stress-duration').value)||60,target_addr:document.getElementById('stress-target').value,protocol:document.getElementById('stress-protocol').value};
@@ -265,46 +553,76 @@ async function startStress(){
         var d=await r.json();
         if(d.success){
             toast(d.message||'压测已启动','success');
-            stressTimer=setInterval(updateStressStatus,2000);
+            if(!stressTimer)stressTimer=setInterval(updateStressStatus,2000);
+            updateStressStatus();
         }else{toast(d.error||'压测失败','error');btn.disabled=false;btn.innerHTML=btnIcon('bolt')+'开始压测';}
     }catch(e){toast(e.message,'error');btn.disabled=false;btn.innerHTML=btnIcon('bolt')+'开始压测';}
+}
+async function stopStress(){
+    try{
+        var r=await _fetch(API+'/stress/stop',{method:'POST',headers:{'Content-Type':'application/json; charset=utf-8'},body:'{}'});
+        var d=await r.json();
+        toast(d.message||d.error||'已发送停止指令',d.success?'success':'error');
+        updateStressStatus();
+    }catch(e){toast('停止请求失败: '+e.message,'error');}
 }
 async function updateStressStatus(){
     try{
         var r=await _fetch(API+'/stress/status'),d=await r.json();
         var el=document.getElementById('stress-result');if(!el)return;
+        var btn=document.getElementById('stress-start-btn');
+        var stopBtn=document.getElementById('stress-stop-btn');
         if(d.running){
-            el.innerHTML='<div style="text-align:center;padding:20px"><span class="dot" style="background:#4caf50;animation:pulse 1.5s infinite;display:inline-block;margin-right:8px"></span><span style="color:#4caf50">压测运行中...</span></div>';
+            if(btn){btn.disabled=true;btn.textContent='压测中...';}
+            if(stopBtn)stopBtn.classList.remove('hidden');
+            var res=d.result||{};
+            el.innerHTML='<div style="text-align:center;padding:8px"><span class="dot" style="background:#4caf50;animation:pulse 1.5s infinite;display:inline-block;margin-right:8px"></span><span style="color:#4caf50">压测运行中...</span></div>'+
+            '<div class="grid-2">'+
+                '<div class="stat-item"><div class="stat-label">在线设备</div><div class="stat-value">'+(res.online_devices||0)+' / '+(res.total_devices||0)+'</div></div>'+
+                '<div class="stat-item"><div class="stat-label">总消息数</div><div class="stat-value">'+(res.total_messages||0)+'</div></div>'+
+                '<div class="stat-item"><div class="stat-label">消息速率</div><div class="stat-value">'+(res.avg_msg_rate||0).toFixed(1)+' msg/s</div></div>'+
+                '<div class="stat-item"><div class="stat-label">错误数</div><div class="stat-value" style="color:#ef5350">'+(res.error_count||0)+'</div></div>'+
+                '<div class="stat-item"><div class="stat-label">平均建连延迟</div><div class="stat-value">'+(res.avg_latency||0).toFixed(1)+' ms</div></div>'+
+                '<div class="stat-item"><div class="stat-label">已运行</div><div class="stat-value">'+(res.duration||0)+'s</div></div>'+
+                '</div>';
         }else{
             if(stressTimer){clearInterval(stressTimer);stressTimer=null;}
-            var btn=document.getElementById('stress-start-btn');
             if(btn){btn.disabled=false;btn.innerHTML=btnIcon('bolt')+'开始压测';}
+            if(stopBtn)stopBtn.classList.add('hidden');
             var res=d.result||{};
-            el.innerHTML='<div class="grid-2">'+
-                '<div class="stat-item"><div class="stat-label">总设备数</div><div class="stat-value">'+(res.total_devices||0)+'</div></div>'+
-                '<div class="stat-item"><div class="stat-label">在线设备</div><div class="stat-value">'+(res.online_devices||0)+'</div></div>'+
-                '<div class="stat-item"><div class="stat-label">总消息数</div><div class="stat-value">'+(res.total_messages||0)+'</div></div>'+
-                '<div class="stat-item"><div class="stat-label">错误数</div><div class="stat-value" style="color:#ef5350">'+(res.error_count||0)+'</div></div>'+
-                '</div>';
-            if(!d.running)toast('压测完成','success');
+            if(res.start_time){
+                el.innerHTML='<div class="grid-2">'+
+                    '<div class="stat-item"><div class="stat-label">总设备数</div><div class="stat-value">'+(res.total_devices||0)+'</div></div>'+
+                    '<div class="stat-item"><div class="stat-label">在线设备</div><div class="stat-value">'+(res.online_devices||0)+'</div></div>'+
+                    '<div class="stat-item"><div class="stat-label">总消息数</div><div class="stat-value">'+(res.total_messages||0)+'</div></div>'+
+                    '<div class="stat-item"><div class="stat-label">错误数</div><div class="stat-value" style="color:#ef5350">'+(res.error_count||0)+'</div></div>'+
+                    '<div class="stat-item"><div class="stat-label">平均速率</div><div class="stat-value">'+(res.avg_msg_rate||0).toFixed(1)+' msg/s</div></div>'+
+                    '<div class="stat-item"><div class="stat-label">平均建连延迟</div><div class="stat-value">'+(res.avg_latency||0).toFixed(1)+' ms</div></div>'+
+                    '</div>';
+            }else{
+                el.innerHTML='<p style="color:#888">尚未开始压测</p>';
+            }
         }
     }catch(e){}
 }
 
 // ==================== 场景模拟 ====================
 function renderScenario(){
-    document.getElementById('page-scenario').innerHTML=
+    loadKnownTargets().then(function(){
+        document.getElementById('page-scenario').innerHTML=
         '<h2 class="page-title">场景模拟</h2>'+
-        '<div class="card guide-card"><div style="display:flex;align-items:flex-start;gap:12px"><div style="flex-shrink:0;color:var(--accent)">'+icon('info','card-icon')+'</div><div><div style="color:var(--accent);font-size:13px;font-weight:600;margin-bottom:6px">使用指南</div><div style="color:var(--text-muted);font-size:12px;line-height:1.8">1. 选择预设场景（如车辆上线、持续上报、报警等）<br>2. 配置设备参数和目标平台地址<br>3. 点击「开始模拟」，系统会按场景脚本自动执行<br>4. 可在「消息监控」页面查看实时报文交互</div></div></div></div>'+
-        '<div class="card guide-card"><div style="display:flex;align-items:flex-start;gap:12px"><div style="flex-shrink:0;color:var(--warning)">'+icon('link','card-icon')+'</div><div><div style="color:var(--warning);font-size:13px;font-weight:600;margin-bottom:6px">外部平台联调</div><div style="color:var(--text-muted);font-size:12px;line-height:1.8">如需与外部平台（如 JTE）联调测试：<br>1. 启动目标平台（如 <code style="color:var(--accent)">E:\'硕腾网络\'JTE</code>）<br>2. 确认平台监听端口（默认 7611）<br>3. 在设备管理中创建设备，目标地址填写平台地址<br>4. 启动设备后，仿真终端会自动注册并开始上报</div></div></div></div>'+
+        '<div class="card guide-card"><div style="display:flex;align-items:flex-start;gap:12px"><div style="flex-shrink:0;color:var(--accent)">'+icon('info','card-icon')+'</div><div><div style="color:var(--accent);font-size:13px;font-weight:600;margin-bottom:6px">使用指南</div><div style="color:var(--text-muted);font-size:12px;line-height:1.8">1. 选择预设场景（如车辆上线、超速报警等）<br>2. 填写目标平台地址（可先「测通」）<br>3. 点击「开始模拟」，系统会按场景脚本真实发送注册/鉴权/心跳/位置报文<br>4. 可在「消息监控」页面查看实时报文交互</div></div></div></div>'+
+        '<div class="card guide-card"><div style="display:flex;align-items:flex-start;gap:12px"><div style="flex-shrink:0;color:var(--warning)">'+icon('link','card-icon')+'</div><div><div style="color:var(--warning);font-size:13px;font-weight:600;margin-bottom:6px">外部平台联调</div><div style="color:var(--text-muted);font-size:12px;line-height:1.8">如需与外部平台联调测试：<br>1. 启动目标平台并确认监听端口（常见 7611）<br>2. 在下方填写平台地址，点击「测通」验证连通性<br>3. 开始模拟后，场景步骤会真实发送协议报文并等待平台应答<br>4. 没有现成平台？到「仪表盘」点击「一键体验完整闭环」</div></div></div></div>'+
+        targetDatalist()+
         '<div class="grid-2"><div class="card"><h3>'+icon('scenario')+'场景选择</h3>'+
         '<div class="form-group"><label>预设场景</label><select id="scenario-name"><option value="vehicle_online">终端上线流程</option><option value="overspeed_alarm">超速报警</option><option value="fatigue_drive">疲劳驾驶</option><option value="emergency_alarm">紧急报警</option><option value="offline_reconnect">离线重连</option></select></div>'+
-        '<div class="form-group"><label>设备数量</label><input type="number" id="scenario-count" value="1" min="1" max="100"></div>'+
-        '<div class="form-group"><label>目标地址</label><input type="text" id="scenario-target" value="127.0.0.1:7611"></div>'+
-        '<div class="form-group"><label>手机号前缀</label><input type="text" id="scenario-phone-prefix" value="01380000"></div>'+
+        '<div class="form-group" style="display:flex;gap:6px;align-items:flex-end"><div style="flex:1"><label>目标地址</label><input type="text" id="scenario-target" value="'+escH(getDefaultTarget())+'" list="known-targets"></div><button class="btn btn-sm" onclick="testTarget(\'scenario-target\')">'+btnIcon('link')+'测通</button></div>'+
         '<button class="btn btn-primary" id="scenario-start-btn" onclick="runScenario()">'+btnIcon('play')+'开始模拟</button>'+
         '<button class="btn btn-danger hidden" id="scenario-stop-btn" onclick="stopScenario()">'+btnIcon('stop')+'停止模拟</button></div>'+
-        '<div class="card"><h3>'+icon('chart')+'场景状态</h3><div id="scenario-status"><p style="color:#888">未开始</p></div></div></div>';
+        '<div class="card"><h3>'+icon('chart')+'场景状态</h3><div id="scenario-status"><p style="color:#888">加载中...</p></div></div></div>';
+        updateScenarioStatus(); // UX-02：进入页面即拉取运行状态
+        scenarioTimer=setInterval(updateScenarioStatus,2000);
+    });
 }
 async function runScenario(){
     var cfg={name:document.getElementById('scenario-name').value,target:document.getElementById('scenario-target').value};
@@ -332,8 +650,8 @@ async function updateScenarioStatus(){
         var el=document.getElementById('scenario-status');if(!el)return;
         if(d.running){
             el.innerHTML='<div style="display:flex;align-items:center;gap:8px;margin-bottom:12px"><span class="dot" style="background:#4caf50;animation:pulse 1.5s infinite"></span><span style="color:#4caf50;font-weight:600">运行中</span><span style="color:#888">'+escH(d.scenario_name||'')+'</span></div>';
-            if(d.progress_percent!==undefined){el.innerHTML+='<div style="background:rgba(255,255,255,0.05);border-radius:4px;height:8px;overflow:hidden;margin-bottom:8px"><div style="background:var(--accent);height:100%;width:'+d.progress_percent+'%;transition:width 0.3s"></div></div>';}
-            if(d.current_step!==undefined&&d.total_steps!==undefined){el.innerHTML+='<p style="color:#888;font-size:13px">步骤: '+d.current_step+' / '+d.total_steps+'</p>';}
+            if(d.progress_percent!==undefined){el.innerHTML+='<div style="background:rgba(255,255,255,0.05);border-radius:4px;height:8px;overflow:hidden;margin-bottom:8px"><div style="background:var(--accent);height:100%;width:'+d.progress_percent+'%;transition:width 0.3s"></div></div><p style="color:#888;font-size:12px;margin:0">进度 '+d.progress_percent+'%</p>';}
+            if(d.current_step!==undefined&&d.total_steps!==undefined){el.innerHTML+='<p style="color:#888;font-size:13px">步骤: '+(d.current_step+1)+' / '+d.total_steps+'（1-based，与进度条一致）</p>';}
         }else{
             el.innerHTML='<p style="color:#888">未运行</p>';
             document.getElementById('scenario-start-btn').classList.remove('hidden');
@@ -353,7 +671,8 @@ function renderTrajectory(){
         '<div class="card guide-card"><div style="display:flex;align-items:flex-start;gap:12px"><div style="flex-shrink:0;color:var(--accent)">'+icon('info','card-icon')+'</div><div><div style="color:var(--accent);font-size:13px;font-weight:600;margin-bottom:6px">使用指南</div><div style="color:var(--text-muted);font-size:12px;line-height:1.8">1. 上传轨迹文件：支持 GPX（&lt;trkpt&gt;）或文本格式（每行：<code style="color:var(--accent)">纬度,经度[,速度km/h][,时间]</code>，时间支持秒偏移 / HH:MM:SS / 日期时间，# 开头为注释）<br>2. 在「设备管理」创建并<b style="color:var(--warning)">启动</b>一台 JT808 系协议设备（轨迹回放按上报间隔自动发送 0x0200 位置报文）<br>3. 选择设备与轨迹，配置上报间隔、回放模式、循环后点击「开始回放」<br>4. 在「消息监控」页面实时查看 0x0200 报文中动态变化的经纬度、速度、方向</div></div></div></div>'+
         '<div class="grid-2">'+
         '<div class="card"><h3>'+icon('save')+'轨迹文件</h3>'+
-        '<div class="form-group"><label>选择文件（.gpx / .txt / .csv，≤20MB）</label><input type="file" id="traj-file" accept=".gpx,.txt,.csv,text/plain,application/gpx+xml" style="width:100%"></div>'+
+        '<div class="form-group"><label>选择或拖入文件（.gpx / .txt / .csv，≤20MB）</label><input type="file" id="traj-file" accept=".gpx,.txt,.csv,text/plain,application/gpx+xml" style="width:100%"></div>'+
+        '<div id="traj-dropzone" style="border:1px dashed rgba(255,255,255,0.2);border-radius:8px;padding:18px;text-align:center;color:#8b92a8;font-size:12px;margin-bottom:6px;cursor:pointer">将 GPX / TXT 轨迹文件拖到这里即可快速上传</div>'+
         '<div class="form-group"><label>轨迹名称 <span style="color:var(--text-dim);text-transform:none;font-weight:400">（留空用文件名）</span></label><input type="text" id="traj-name" placeholder="如：示例-北京环路"></div>'+
         '<button class="btn btn-primary" id="traj-upload-btn" onclick="uploadTraj()">'+btnIcon('save')+'上传轨迹</button>'+
         '<div style="margin-top:10px;color:var(--text-muted);font-size:12px">没有轨迹文件？下载示例：<a href="'+API+'/trajectory/samples/beijing-loop" download style="color:var(--accent)">示例-北京环路.gpx</a> · <a href="'+API+'/trajectory/samples/changan-jie" download style="color:var(--accent)">示例-长安街直线.txt</a></div>'+
@@ -376,6 +695,18 @@ function renderTrajectory(){
     loadTrajDevices();
     updateTrajStatus();
     trajTimer=setInterval(updateTrajStatus,2000);
+    // EASE-06：拖拽上传
+    var dz=document.getElementById('traj-dropzone');
+    if(dz){
+        dz.onclick=function(){var f=document.getElementById('traj-file');if(f)f.click();};
+        dz.ondragover=function(e){e.preventDefault();dz.style.borderColor='var(--accent)';};
+        dz.ondragleave=function(){dz.style.borderColor='';};
+        dz.ondrop=function(e){
+            e.preventDefault();dz.style.borderColor='';
+            var files=e.dataTransfer&&e.dataTransfer.files;
+            if(files&&files.length){var f=document.getElementById('traj-file');f.files=files;uploadTraj();}
+        };
+    }
 }
 async function loadTrajRoutes(){
     try{
@@ -522,10 +853,11 @@ function fmtDur(sec){
 function renderChecker(){
     document.getElementById('page-checker').innerHTML=
         '<h2 class="page-title">合规检查</h2>'+
-        '<div class="card guide-card"><div style="display:flex;align-items:flex-start;gap:12px"><div style="flex-shrink:0;color:var(--accent)">'+icon('info','card-icon')+'</div><div><div style="color:var(--accent);font-size:13px;font-weight:600;margin-bottom:6px">使用指南</div><div style="color:var(--text-muted);font-size:12px;line-height:1.8">1. 选择协议类型<br>2. 填写或粘贴一条报文（Hex格式）<br>3. 点击「开始检查」，系统会验证报文是否符合协议规范<br>4. 查看检查结果，包括通过/失败项和详细错误信息<br>5. 可在「报文工坊」生成测试报文后复制到此检查</div></div></div></div>'+
+        '<div class="card guide-card"><div style="display:flex;align-items:flex-start;gap:12px"><div style="flex-shrink:0;color:var(--accent)">'+icon('info','card-icon')+'</div><div><div style="color:var(--accent);font-size:13px;font-weight:600;margin-bottom:6px">使用指南</div><div style="color:var(--text-muted);font-size:12px;line-height:1.8">1. 选择协议类型（切换协议后可点击「填入示例」获取对应合法样本）<br>2. 填写或粘贴一条报文（Hex格式）<br>3. 点击「开始检查」，查看总分/等级与逐项结果（错误/警告分级显示）<br>4. 可在「报文工坊」生成测试报文后复制到此检查</div></div></div></div>'+
         '<div class="card"><h3>'+icon('check')+'合规检查</h3>'+
-        '<div class="form-group"><label>协议类型</label><select id="check-protocol">'+pO()+'</select></div>'+
-        '<div class="form-group"><label>报文 (Hex)</label><textarea id="check-hex" rows="4" placeholder="7E 02 00 00 1C ..." style="font-family:Consolas,monospace">7E0200001C013800001234000100000000000000000260F7B406F015581388003C00B4260923142409BC7E</textarea></div>'+
+        '<div class="grid-2"><div class="form-group"><label>协议类型</label><select id="check-protocol" onchange="onCheckProtoChange()">'+pO()+'</select></div>'+
+        '<div class="form-group" style="display:flex;align-items:flex-end"><button class="btn btn-sm" onclick="fillCheckSample()">'+btnIcon('copy')+'填入示例报文</button></div></div>'+
+        '<div class="form-group"><label>报文 (Hex)</label><textarea id="check-hex" rows="4" placeholder="7E 02 00 00 1C ..." style="font-family:Consolas,monospace;word-break:break-all">7E0200001C013800001234000100000000000000000260F7B406F015581388003C00B4260923142409BC7E</textarea></div>'+
         '<button class="btn btn-primary" id="check-start-btn" onclick="runCheck()">'+btnIcon('check')+'开始检查</button></div>'+
         '<div id="check-result" style="margin-top:16px"></div>'+
         '<div class="card" style="margin-top:16px"><h3>'+icon('bolt')+'Fuzz 健壮性测试</h3>'+
@@ -533,6 +865,15 @@ function renderChecker(){
         '<button class="btn btn-primary" id="fuzz-start-btn" onclick="runFuzz()">'+btnIcon('bolt')+'开始 Fuzz 测试</button>'+
         '<div id="fuzz-result" style="margin-top:16px"></div></div>';
 }
+// UX-06：切换协议提供对应合法示例
+function fillCheckSample(){
+    var p=document.getElementById('check-protocol').value;
+    var sample=MONITOR_SAMPLES[p]||'';
+    var ta=document.getElementById('check-hex');
+    if(sample){ta.value=sample;toast('已填入 '+p+' 示例报文','info');}
+    else toast('该协议暂无内置示例，请在报文工坊生成','info');
+}
+function onCheckProtoChange(){fillCheckSample();}
 async function runCheck(){
     var hex=document.getElementById('check-hex').value.trim();
     if(!hex){toast('请输入报文Hex','error');return;}
@@ -544,14 +885,19 @@ async function runCheck(){
         var el=document.getElementById('check-result');
         if(d.success&&d.result){
             var res=d.result;var h='<div class="card"><h3>检查结果</h3>';
+            // UX-06：展示总分/等级/警告数
             h+='<div class="grid-3">';
-            h+='<div class="stat-item"><div class="stat-label">总检查项</div><div class="stat-value">'+(res.total||0)+'</div></div>';
-            h+='<div class="stat-item"><div class="stat-label">通过</div><div class="stat-value" style="color:#4caf50">'+(res.passed||0)+'</div></div>';
-            h+='<div class="stat-item"><div class="stat-label">失败</div><div class="stat-value" style="color:#ef5350">'+(res.failed||0)+'</div></div>';
+            h+='<div class="stat-item"><div class="stat-label">总分</div><div class="stat-value" style="color:'+(res.score>=80?'#4caf50':res.score>=60?'#ffb74d':'#ef5350')+'">'+(res.score!==undefined?res.score:'-')+'</div></div>';
+            h+='<div class="stat-item"><div class="stat-label">等级</div><div class="stat-value">'+escH(res.grade||'-')+'</div></div>';
+            h+='<div class="stat-item"><div class="stat-label">总检查项 / 通过 / 失败 / 警告</div><div class="stat-value" style="font-size:15px">'+(res.total||0)+' / <span style="color:#4caf50">'+(res.passed||0)+'</span> / <span style="color:#ef5350">'+(res.failed||0)+'</span> / <span style="color:#ffb74d">'+(res.warnings||0)+'</span></div></div>';
             h+='</div>';
             if(res.items&&res.items.length>0){
-                h+='<table style="margin-top:16px"><thead><tr><th>消息</th><th>结果</th><th>详情</th></tr></thead><tbody>';
-                res.items.forEach(function(item){h+='<tr><td>'+escH(item.name||'')+'</td><td>'+(item.passed?'<span style="color:#4caf50">通过</span>':'<span style="color:#ef5350">失败</span>')+'</td><td style="font-size:12px;color:#888">'+escH(item.message||'')+'</td></tr>';});
+                h+='<table style="margin-top:16px"><thead><tr><th>消息</th><th>级别</th><th>结果</th><th>详情</th></tr></thead><tbody>';
+                res.items.forEach(function(item){
+                    var levelColor=item.level==='error'?'#ef5350':item.level==='warning'?'#ffb74d':'#4fc3f7';
+                    var resultHtml=item.passed?'<span style="color:#4caf50">通过</span>':(item.level==='warning'?'<span style="color:#ffb74d">警告</span>':'<span style="color:#ef5350">失败</span>');
+                    h+='<tr><td>'+escH(item.name||'')+'</td><td style="color:'+levelColor+'">'+escH(item.level||'')+'</td><td>'+resultHtml+'</td><td style="font-size:12px;color:#888;word-break:break-all">'+escH(item.message||'')+'</td></tr>';
+                });
                 h+='</tbody></table>';
             }
             h+='</div>';el.innerHTML=h;
@@ -580,7 +926,7 @@ async function runFuzz(){
                 var h='<div style="margin-top:16px;max-height:400px;overflow-y:auto">';
                 res.cases.forEach(function(c){
                     var color=c.result==='success'?'#4caf50':(c.result==='crash'?'#ef5350':'#ffa726');
-                    h+='<div style="padding:8px;border-bottom:1px solid rgba(255,255,255,0.05);font-size:12px"><span style="color:'+color+'">['+c.result.toUpperCase()+']</span> <span style="color:#888">'+escH(c.name||'')+'</span> <span style="color:#66bb6a;font-family:monospace">'+escH(c.hex||'')+'</span>';
+                    h+='<div style="padding:8px;border-bottom:1px solid rgba(255,255,255,0.05);font-size:12px;word-break:break-all"><span style="color:'+color+'">['+c.result.toUpperCase()+']</span> <span style="color:#888">'+escH(c.name||'')+'</span> <span style="color:#66bb6a;font-family:monospace;word-break:break-all">'+escH((c.hex||'').substring(0,120))+(c.hex&&c.hex.length>120?'…':'')+'</span>';
                     if(c.error)h+=' <span style="color:#ef5350">'+escH(c.error)+'</span>';
                     h+='</div>';
                 });
@@ -594,13 +940,36 @@ async function runFuzz(){
 
 // ==================== 设置 ====================
 function renderSettings(){
+    var savedTarget=getDefaultTarget(),savedInterval=getDefaultInterval(),savedHeartbeat=getDefaultHeartbeat();
     document.getElementById('page-settings').innerHTML=
         '<h2 class="page-title">设置</h2>'+
-        '<div class="card"><h3>'+icon('settings')+'系统设置</h3>'+
-        '<div class="form-group"><label>默认目标地址</label><input type="text" id="settings-default-target" value="127.0.0.1:7611"></div>'+
-        '<div class="form-group"><label>默认上报间隔(秒)</label><input type="number" id="settings-default-interval" value="30" min="1"></div>'+
-        '<div class="form-group"><label>默认心跳间隔(秒)</label><input type="number" id="settings-default-heartbeat" value="60" min="1"></div>'+
+        '<div class="card"><h3>'+icon('settings')+'系统设置（保存后新建设备/压测/场景页将使用以下默认值）</h3>'+
+        '<div class="form-group"><label>默认目标地址</label><input type="text" id="settings-default-target" value="'+escH(savedTarget)+'"></div>'+
+        '<div class="form-group"><label>默认上报间隔(秒)</label><input type="number" id="settings-default-interval" value="'+savedInterval+'" min="1"></div>'+
+        '<div class="form-group"><label>默认心跳间隔(秒)</label><input type="number" id="settings-default-heartbeat" value="'+savedHeartbeat+'" min="1"></div>'+
         '<button class="btn btn-primary" onclick="saveSettings()">'+btnIcon('save')+'保存设置</button></div>'+
-        '<div class="card"><h3>'+icon('info')+'关于</h3><p style="color:#888;font-size:13px;line-height:1.8">JT-Simulate v1.0 - 部标协议仿真平台<br>支持协议：JT/T 808, JT/T 809, JT/T 1078, JT/T 905, JT/T 1045, JT/T 1253, GB/T 32960<br>开发者：硕腾网络</p></div>';
+        '<div class="card"><h3>'+icon('shield')+'访问令牌（服务模式）</h3><p style="color:#888;font-size:13px;margin-bottom:10px">远程访问启用了鉴权的服务端时，在此填写访问令牌（JT_SIMULATE_TOKEN）。</p>'+
+        '<div class="form-group" style="display:flex;gap:8px;align-items:flex-end"><div style="flex:1"><label>访问令牌</label><input type="password" id="settings-token" value="'+escH(AUTH_TOKEN||'')+'" autocomplete="off"></div><button class="btn" onclick="saveTokenSetting()">保存令牌</button></div></div>'+
+        '<div class="card"><h3>'+icon('info')+'关于</h3><p style="color:#888;font-size:13px;line-height:1.8">JT-Simulate v1.0 - 部标协议仿真平台<br>支持协议：JT/T 808, JT/T 809, JT/T 1078, JT/T 905, JT/T 1045, JT/T 1253, GB/T 32960<br>设备仿真：JT/T 808、JT/T 809、GB/T 32960；其余协议支持编解码/工坊/合规检查<br>开发者：硕腾网络</p></div>';
 }
-function saveSettings(){toast('设置已保存','success');}
+// UX-05：真实持久化（localStorage），供设备/压测/场景页读取
+function saveSettings(){
+    var t=document.getElementById('settings-default-target').value.trim();
+    var i=parseInt(document.getElementById('settings-default-interval').value)||30;
+    var hb=parseInt(document.getElementById('settings-default-heartbeat').value)||60;
+    try{
+        localStorage.setItem('jt_default_target',t);
+        localStorage.setItem('jt_default_interval',String(i));
+        localStorage.setItem('jt_default_heartbeat',String(hb));
+    }catch(e){toast('保存失败：localStorage 不可用','error');return;}
+    toast('设置已保存：默认目标 '+t+'，上报 '+i+'s，心跳 '+hb+'s','success');
+}
+function saveTokenSetting(){
+    var v=document.getElementById('settings-token').value.trim();
+    try{
+        if(v)localStorage.setItem('jt_simulate_token',v);
+        else localStorage.removeItem('jt_simulate_token');
+    }catch(e){}
+    AUTH_TOKEN=v;
+    toast(v?'令牌已保存，后续请求将自动携带':'令牌已清除','success');
+}

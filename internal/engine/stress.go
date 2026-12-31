@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"fmt"
+	"math/big"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -27,21 +28,32 @@ type StressResult struct {
 	TotalMessages int64     `json:"total_messages"`
 	ErrorCount    int64     `json:"error_count"`
 	Duration      int       `json:"duration"`
-	AvgMsgRate    float64   `json:"avg_msg_rate"`  // 消息/秒
+	AvgMsgRate    float64   `json:"avg_msg_rate"` // 消息/秒
 	AvgLatency    float64   `json:"avg_latency"`  // 毫秒
 	StartTime     time.Time `json:"start_time"`
 	EndTime       time.Time `json:"end_time"`
 	Errors        []string  `json:"errors,omitempty"`
 }
 
+// maxErrorSamples 记录到结果中的错误样本上限（避免结果对象无限膨胀）
+const maxErrorSamples = 100
+
+// maxLatencySamples 延迟采样上限
+const maxLatencySamples = 1000
+
 // StressEngine 压测引擎
 type StressEngine struct {
 	mu       sync.RWMutex
 	running  bool
 	cancel   context.CancelFunc
+	done     chan struct{} // Run 退出时关闭：Stop/再次 Run 可等待后台清理完成（BUG-06）
 	result   *StressResult
 	msgCount int64
 	errCount int64
+
+	latMu      sync.Mutex
+	latencySum float64
+	latencyN   int64
 }
 
 // NewStressEngine 创建压测引擎
@@ -64,14 +76,23 @@ func (e *StressEngine) Run(ctx context.Context, cfg *StressConfig) (*StressResul
 	}
 	e.running = true
 	e.cancel = cancel
+	e.done = make(chan struct{})
 	e.msgCount = 0
 	e.errCount = 0
+	e.latencySum = 0
+	e.latencyN = 0
 	e.mu.Unlock()
 
+	// BUG-06：running 只由 Run 的 defer 复位；Stop 不再提前复位，
+	// 且通过 done channel 等待后台清理（Offline）真正完成
 	defer func() {
 		e.mu.Lock()
 		e.running = false
+		done := e.done
 		e.mu.Unlock()
+		if done != nil {
+			close(done)
+		}
 	}()
 
 	result := &StressResult{
@@ -96,12 +117,29 @@ func (e *StressEngine) Run(ctx context.Context, cfg *StressConfig) (*StressResul
 	var wg sync.WaitGroup
 	var mu sync.Mutex
 	var devices []Simulator // 使用 Simulator 接口，而非 interface{}
+	var errMu sync.Mutex
+	errSamples := make([]string, 0, 16)
+
+	recordErr := func(format string, args ...interface{}) {
+		atomic.AddInt64(&e.errCount, 1)
+		errMu.Lock()
+		if len(errSamples) < maxErrorSamples {
+			errSamples = append(errSamples, fmt.Sprintf(format, args...))
+		}
+		errMu.Unlock()
+	}
+
+	// PERF-04：可取消的启动间隔定时器（替代 time.After 分配 + 阻塞 Sleep）
+	stagger := time.NewTimer(0)
+	stagger.Stop()
 
 	for i := 0; i < cfg.DeviceCount; i++ {
+		stagger.Reset(10 * time.Millisecond)
 		select {
 		case <-ctx.Done():
+			stagger.Stop()
 			goto waitForDevices
-		case <-time.After(10 * time.Millisecond): // 批量启动间隔
+		case <-stagger.C:
 		}
 
 		phone := incrementPhone(cfg.PhoneStart, i)
@@ -127,7 +165,7 @@ func (e *StressEngine) Run(ctx context.Context, cfg *StressConfig) (*StressResul
 
 		sim, err := createSimulator(devCfg)
 		if err != nil {
-			atomic.AddInt64(&e.errCount, 1)
+			recordErr("创建设备 #%d 失败: %v", i, err)
 			continue
 		}
 
@@ -142,16 +180,32 @@ func (e *StressEngine) Run(ctx context.Context, cfg *StressConfig) (*StressResul
 			s.SetOnSend(func(data []byte) {
 				atomic.AddInt64(&e.msgCount, 1)
 			})
-			if err := s.Online(ctx); err != nil {
-				atomic.AddInt64(&e.errCount, 1)
+			// 采样建连耗时（ AvgLatency 指标，此前从未被填充）
+			start := time.Now()
+			err := s.Online(ctx)
+			elapsedMs := float64(time.Since(start).Milliseconds())
+			if err != nil {
+				recordErr("设备 #%d 上线失败: %v", idx, err)
 				return
 			}
+			e.latMu.Lock()
+			if e.latencyN < maxLatencySamples {
+				e.latencySum += elapsedMs
+				e.latencyN++
+			}
+			e.latMu.Unlock()
 			atomic.AddInt64(&result.OnlineDevices, 1)
 		}(sim, i)
 
-		// 批量等待
+		// 批量等待（可取消，PERF-04：不再无视 ctx 阻塞 100ms）
 		if (i+1)%batchSize == 0 {
-			time.Sleep(100 * time.Millisecond)
+			batchTimer := time.NewTimer(100 * time.Millisecond)
+			select {
+			case <-ctx.Done():
+				batchTimer.Stop()
+				goto waitForDevices
+			case <-batchTimer.C:
+			}
 		}
 	}
 
@@ -168,10 +222,19 @@ waitForDevices:
 	case <-timer.C:
 	}
 
-	// 停止所有设备
+	// PERF-04：并发池停止所有设备（替代串行逐个 Offline）
+	offlineWg := sync.WaitGroup{}
+	offlineSem := make(chan struct{}, 64)
 	for _, s := range devices {
-		s.Offline()
+		offlineWg.Add(1)
+		offlineSem <- struct{}{}
+		go func(sim Simulator) {
+			defer offlineWg.Done()
+			sim.Offline()
+			<-offlineSem
+		}(s)
 	}
+	offlineWg.Wait()
 
 	result.EndTime = time.Now()
 	result.Duration = int(result.EndTime.Sub(result.StartTime).Seconds())
@@ -181,18 +244,42 @@ waitForDevices:
 	if result.Duration > 0 {
 		result.AvgMsgRate = float64(result.TotalMessages) / float64(result.Duration)
 	}
+	e.latMu.Lock()
+	if e.latencyN > 0 {
+		result.AvgLatency = e.latencySum / float64(e.latencyN)
+	}
+	e.latMu.Unlock()
+	errMu.Lock()
+	if len(errSamples) > 0 {
+		result.Errors = errSamples
+	}
+	errMu.Unlock()
 
 	return result, nil
 }
 
-// Stop 停止压测
+// Stop 停止压测（等待后台设备清理完成或超时后返回，BUG-06）
 func (e *StressEngine) Stop() {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	if e.cancel != nil {
-		e.cancel()
+	e.mu.RLock()
+	cancel := e.cancel
+	done := e.done
+	e.mu.RUnlock()
+	// 注意：不复位 running —— 由 Run 的 defer 统一复位，
+	// 防止"停止→立即重启"时后台清理尚未完成就允许新一轮压测启动
+	if cancel != nil {
+		cancel()
 	}
-	e.running = false
+	if done != nil {
+		select {
+		case <-done:
+		case <-time.After(10 * time.Second):
+		}
+	}
+}
+
+// Shutdown 停止压测并等待退出（服务优雅关闭时使用）
+func (e *StressEngine) Shutdown() {
+	e.Stop()
 }
 
 // IsRunning 是否正在运行
@@ -228,24 +315,43 @@ func (e *StressEngine) GetResult() *StressResult {
 	if r.Duration > 0 {
 		r.AvgMsgRate = float64(r.TotalMessages) / float64(r.Duration)
 	}
+	e.latMu.Lock()
+	if e.latencyN > 0 && e.running {
+		r.AvgLatency = e.latencySum / float64(e.latencyN)
+	}
+	e.latMu.Unlock()
 	return r
 }
 
-// incrementPhone 手机号递增
+// incrementPhone 手机号递增（BUG-10：支持 11–20 位任意长度，big.Int 递增并检测溢出）
 func incrementPhone(baseStr string, inc int) string {
-	if len(baseStr) != 12 {
+	if baseStr == "" {
+		baseStr = "013800000000"
+	}
+	// 校验：必须是全数字且长度在合理范围（11–20 位）
+	if len(baseStr) < 11 || len(baseStr) > 20 {
 		return fmt.Sprintf("0138000%05d", inc)
 	}
-	// 取后10位数字递增
-	result := []byte(baseStr)
-	carry := inc
-	for i := 11; i >= 2 && carry > 0; i-- {
-		if result[i] < '0' || result[i] > '9' {
-			continue
+	for _, ch := range baseStr {
+		if ch < '0' || ch > '9' {
+			return fmt.Sprintf("0138000%05d", inc)
 		}
-		d := int(result[i]-'0') + carry
-		result[i] = byte('0' + d%10)
-		carry = d / 10
 	}
-	return string(result)
+
+	n := new(big.Int)
+	if _, ok := n.SetString(baseStr, 10); !ok {
+		return fmt.Sprintf("0138000%05d", inc)
+	}
+	n.Add(n, big.NewInt(int64(inc)))
+
+	out := n.String()
+	// 溢出导致位数超过原始长度：说明手机号进位溢出，会产生重复号码，回退为固定段
+	if len(out) > len(baseStr) {
+		return baseStr[:len(baseStr)-5] + fmt.Sprintf("%05d", inc%100000)
+	}
+	// 保持前导零（手机号可能以 0 开头）
+	for len(out) < len(baseStr) {
+		out = "0" + out
+	}
+	return out
 }

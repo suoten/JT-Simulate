@@ -2,8 +2,9 @@ package jt1253
 
 import (
 	"encoding/binary"
+
+	"github.com/suoten/jt-simulate/pkg/codec/charset"
 	"fmt"
-	"math"
 )
 
 // EWaybillMessage 电子运单
@@ -25,7 +26,7 @@ func (m *EWaybillMessage) MsgID() uint16 { return MsgIDEWaybill }
 func (m *EWaybillMessage) Marshal() ([]byte, error) {
 	buf := make([]byte, 0, 120)
 	buf = append(buf, m.VehicleColor)
-	plate := []byte(m.VehiclePlate)
+	plate := charset.GBKEncode(m.VehiclePlate)
 	for len(plate) < 21 {
 		plate = append(plate, 0)
 	}
@@ -39,7 +40,11 @@ func (m *EWaybillMessage) Marshal() ([]byte, error) {
 	buf = append(buf, m.HazardClass)
 
 	hn := []byte(m.HazardName)
-	buf = append(buf, byte(len(hn)))
+	hnLen, err := charset.CheckedByteLen("1253 hazard name", len(hn))
+	if err != nil {
+		return nil, err
+	}
+	buf = append(buf, hnLen)
 	buf = append(buf, hn...)
 
 	weightBytes := make([]byte, 4)
@@ -47,11 +52,19 @@ func (m *EWaybillMessage) Marshal() ([]byte, error) {
 	buf = append(buf, weightBytes...)
 
 	origin := []byte(m.Origin)
-	buf = append(buf, byte(len(origin)))
+	originLen, err2 := charset.CheckedByteLen("1253 origin", len(origin))
+	if err2 != nil {
+		return nil, err2
+	}
+	buf = append(buf, originLen)
 	buf = append(buf, origin...)
 
 	dest := []byte(m.Destination)
-	buf = append(buf, byte(len(dest)))
+	destLen, err3 := charset.CheckedByteLen("1253 destination", len(dest))
+	if err3 != nil {
+		return nil, err3
+	}
+	buf = append(buf, destLen)
 	buf = append(buf, dest...)
 
 	// 时间BCD
@@ -78,7 +91,7 @@ func (m *EWaybillMessage) Unmarshal(data []byte) error {
 	for len(plate) > 0 && plate[len(plate)-1] == 0 {
 		plate = plate[:len(plate)-1]
 	}
-	m.VehiclePlate = string(plate)
+	m.VehiclePlate = charset.GBKDecode(plate)
 	wbID := data[22:42]
 	for len(wbID) > 0 && wbID[len(wbID)-1] == 0 {
 		wbID = wbID[:len(wbID)-1]
@@ -167,7 +180,7 @@ func (m *HazardAlarmMessage) MsgID() uint16 { return MsgIDHazardAlarm }
 func (m *HazardAlarmMessage) Marshal() ([]byte, error) {
 	buf := make([]byte, 0, 50)
 	buf = append(buf, m.VehicleColor)
-	plate := []byte(m.VehiclePlate)
+	plate := charset.GBKEncode(m.VehiclePlate)
 	for len(plate) < 21 {
 		plate = append(plate, 0)
 	}
@@ -189,11 +202,11 @@ func (m *HazardAlarmMessage) Marshal() ([]byte, error) {
 	}
 
 	latBytes := make([]byte, 4)
-	binary.BigEndian.PutUint32(latBytes, uint32(math.Abs(m.Lat)*1000000))
+	charset.PutCoordBE(latBytes, m.Lat)
 	buf = append(buf, latBytes...)
 
 	lonBytes := make([]byte, 4)
-	binary.BigEndian.PutUint32(lonBytes, uint32(math.Abs(m.Lon)*1000000))
+	charset.PutCoordBE(lonBytes, m.Lon)
 	buf = append(buf, lonBytes...)
 
 	speedBytes := make([]byte, 2)
@@ -216,7 +229,7 @@ func (m *HazardAlarmMessage) Unmarshal(data []byte) error {
 	for len(plate) > 0 && plate[len(plate)-1] == 0 {
 		plate = plate[:len(plate)-1]
 	}
-	m.VehiclePlate = string(plate)
+	m.VehiclePlate = charset.GBKDecode(plate)
 	m.AlarmType = binary.BigEndian.Uint16(data[22:24])
 	m.AlarmLevel = data[24]
 	// BCD time 6 bytes

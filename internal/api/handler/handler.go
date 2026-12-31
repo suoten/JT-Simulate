@@ -2,20 +2,26 @@ package handler
 
 import (
 	"context"
+	"encoding/hex"
 	"fmt"
+	"net"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/suoten/jt-simulate/internal/checker"
+	"github.com/suoten/jt-simulate/internal/config"
 	"github.com/suoten/jt-simulate/internal/engine"
 	"github.com/suoten/jt-simulate/internal/logger"
+	"github.com/suoten/jt-simulate/internal/mockserver"
+	"github.com/suoten/jt-simulate/internal/simulator/base"
 	gbt32960sim "github.com/suoten/jt-simulate/internal/simulator/gbt32960"
 	jt808sim "github.com/suoten/jt-simulate/internal/simulator/jt808"
-	"github.com/suoten/jt-simulate/internal/simulator/base"
 	"github.com/suoten/jt-simulate/internal/trajectory"
 	"github.com/suoten/jt-simulate/internal/workshop"
+	jt808codec "github.com/suoten/jt-simulate/pkg/codec/jt808"
 )
 
 // Handler API处理器
@@ -28,6 +34,12 @@ type Handler struct {
 	stressEngine   *engine.StressEngine
 	trajEngine     *engine.TrajectoryEngine
 	trajStore      *trajectory.Store
+	knowledge      *engine.KnowledgeBase // ARCH-03：协议知识库接入 API，不再是死代码
+	mock           *mockserver.Server    // EASE-01：内置本地演示平台
+
+	// ARCH-02：config.yaml 中的常用目标地址与仿真器默认参数接入主流程
+	targets []config.TargetConfig
+	simCfg  config.SimulatorConfig
 }
 
 // New 创建处理器
@@ -45,12 +57,55 @@ func New(e *engine.Engine, w *workshop.Workshop) *Handler {
 		stressEngine:   engine.NewStressEngine(),
 		trajEngine:     engine.NewTrajectoryEngine(e.GetDevice),
 		trajStore:      trajectory.NewStore("data/routes"),
+		knowledge:      engine.NewKnowledgeBase(),
+		mock:           mockserver.New(),
 	}
 }
 
 // Shutdown 停止处理器管理的后台任务（服务关闭时调用）
 func (h *Handler) Shutdown() {
 	h.trajEngine.StopAll()
+	h.stressEngine.Stop()   // 停止压测，避免残留连接与 goroutine（BUG-07）
+	h.scenarioEngine.Stop() // 停止场景
+	h.mock.Stop()           // 停止内置演示平台（EASE-01）
+}
+
+// SetTargets 注入 config.yaml 中的常用目标平台地址列表（ARCH-02 / EASE-03）
+func (h *Handler) SetTargets(targets []config.TargetConfig) { h.targets = targets }
+
+// SetSimulatorDefaults 注入 config.yaml 中 simulator.* 默认参数（ARCH-02）
+func (h *Handler) SetSimulatorDefaults(sc config.SimulatorConfig) { h.simCfg = sc }
+
+// activeTargetAddr 返回首个 Active 的目标地址（未配置则返回空串）
+func (h *Handler) activeTargetAddr() string {
+	for _, t := range h.targets {
+		if t.Active {
+			return t.Address
+		}
+	}
+	if len(h.targets) > 0 {
+		return h.targets[0].Address
+	}
+	return ""
+}
+
+// validateTargetAddr 校验目标地址 host:port 格式与端口范围（SEC-08）
+func validateTargetAddr(addr string) error {
+	if addr == "" {
+		return fmt.Errorf("目标地址不能为空")
+	}
+	host, portStr, err := net.SplitHostPort(addr)
+	if err != nil {
+		return fmt.Errorf("目标地址格式错误，应为 host:port（如 127.0.0.1:7611）: %v", err)
+	}
+	if host == "" {
+		return fmt.Errorf("目标地址缺少主机部分")
+	}
+	port, err := strconv.Atoi(portStr)
+	if err != nil || port < 1 || port > 65535 {
+		return fmt.Errorf("目标端口无效: %s", portStr)
+	}
+	return nil
 }
 
 // RegisterRoutes 注册路由
@@ -65,9 +120,13 @@ func (h *Handler) RegisterRoutes(r *gin.Engine) {
 		api.GET("/devices", h.ListDevices)
 		api.POST("/devices", h.CreateDevice)
 		api.GET("/devices/:id", h.GetDevice)
+		api.PUT("/devices/:id", h.UpdateDevice)
 		api.POST("/devices/:id/start", h.StartDevice)
 		api.POST("/devices/:id/stop", h.StopDevice)
 		api.DELETE("/devices/:id", h.DeleteDevice)
+		api.POST("/devices/batch/start", h.BatchStartDevices)
+		api.POST("/devices/batch/stop", h.BatchStopDevices)
+		api.POST("/devices/batch/delete", h.BatchDeleteDevices)
 
 		// 合规检查
 		api.POST("/check/compliance", h.CheckCompliance)
@@ -95,12 +154,126 @@ func (h *Handler) RegisterRoutes(r *gin.Engine) {
 		api.POST("/stress/stop", h.StopStress)
 		api.GET("/stress/status", h.StressStatus)
 
+		// 常用目标平台地址（config.yaml targets，EASE-03）
+		api.GET("/targets", h.ListTargets)
+		api.POST("/targets/test", h.TestTarget)
+
+		// 协议知识库（ARCH-03：原死代码模块接入 API）
+		api.GET("/knowledge/protocols", h.ListProtocols)
+		api.GET("/knowledge/protocols/:name", h.GetProtocol)
+
+		// 内置本地演示平台（EASE-01）
+		api.POST("/mock/start", h.MockStart)
+		api.POST("/mock/stop", h.MockStop)
+		api.GET("/mock/status", h.MockStatus)
+
 		// 引擎统计
 		api.GET("/stats", h.GetStats)
 
 		// 健康检查
 		api.GET("/health", h.Health)
 	}
+}
+
+// ListTargets 返回 config.yaml 中配置的常用目标平台地址（EASE-03 前端下拉框数据源）
+func (h *Handler) ListTargets(c *gin.Context) {
+	list := make([]gin.H, 0, len(h.targets))
+	for _, t := range h.targets {
+		list = append(list, gin.H{
+			"name":     t.Name,
+			"protocol": t.Protocol,
+			"address":  t.Address,
+			"active":   t.Active,
+		})
+	}
+	c.JSON(http.StatusOK, gin.H{"targets": list})
+}
+
+// TestTarget TCP 握手连通性测试（EASE-03「一键测通」按钮）
+func (h *Handler) TestTarget(c *gin.Context) {
+	var req struct {
+		Address string `json:"address"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil || req.Address == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": "address 不能为空"})
+		return
+	}
+	if err := validateTargetAddr(req.Address); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": err.Error()})
+		return
+	}
+	start := time.Now()
+	conn, err := net.DialTimeout("tcp", req.Address, 3*time.Second)
+	if err != nil {
+		c.JSON(http.StatusOK, gin.H{
+			"success": false,
+			"address": req.Address,
+			"error":   "TCP 连接失败: " + err.Error(),
+			"hint":    "请确认目标平台已启动、端口正确且防火墙未拦截",
+		})
+		return
+	}
+	conn.Close()
+	elapsed := float64(time.Since(start).Microseconds()) / 1000.0
+	c.JSON(http.StatusOK, gin.H{
+		"success":     true,
+		"address":     req.Address,
+		"latency_ms":  elapsed,
+		"message":     fmt.Sprintf("可达，TCP 握手耗时 %.1fms", elapsed),
+	})
+}
+
+// ListProtocols 协议知识库列表（ARCH-03）
+func (h *Handler) ListProtocols(c *gin.Context) {
+	c.JSON(http.StatusOK, gin.H{"protocols": h.knowledge.ListProtocols()})
+}
+
+// GetProtocol 协议知识库详情（ARCH-03）
+func (h *Handler) GetProtocol(c *gin.Context) {
+	info, err := h.knowledge.GetProtocol(c.Param("name"))
+	if err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"success": false, "error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"protocol": info})
+}
+
+// MockStart 启动内置本地演示平台（EASE-01）
+func (h *Handler) MockStart(c *gin.Context) {
+	var req struct {
+		Port int `json:"port"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil && err.Error() != "EOF" {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": err.Error()})
+		return
+	}
+	if err := h.mock.Start(req.Port); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"success": false, "error": err.Error()})
+		return
+	}
+	port := h.mock.Port()
+	c.JSON(http.StatusOK, gin.H{
+		"success": true,
+		"port":    port,
+		"message": fmt.Sprintf("演示平台已启动，创建设备时目标地址填 127.0.0.1:%d 即可体验完整闭环", port),
+	})
+}
+
+// MockStop 停止内置本地演示平台
+func (h *Handler) MockStop(c *gin.Context) {
+	h.mock.Stop()
+	c.JSON(http.StatusOK, gin.H{"success": true, "message": "演示平台已停止"})
+}
+
+// MockStatus 查询内置演示平台状态
+func (h *Handler) MockStatus(c *gin.Context) {
+	running, port, conns := h.mock.Status()
+	c.JSON(http.StatusOK, gin.H{
+		"running":     running,
+		"port":        port,
+		"connections": conns,
+		"target_addr": fmt.Sprintf("127.0.0.1:%d", port),
+	})
 }
 
 // ============================== 报文工坊 ==============================
@@ -132,14 +305,21 @@ func (h *Handler) ListDevices(c *gin.Context) {
 	list := make([]gin.H, 0, len(devices))
 	for _, d := range devices {
 		list = append(list, gin.H{
-			"id":         d.Config.ID,
-			"protocol":   d.Config.Protocol,
-			"phone":      d.Config.Phone,
-			"plate":      d.Config.Plate,
-			"state":      d.State().String(),
-			"target":     d.Config.TargetAddr,
-			"interval":   d.Config.LocationInterval,
-			"heartbeat":  d.Config.HeartbeatInterval,
+			"id":          d.Config.ID,
+			"protocol":    d.Config.Protocol,
+			"phone":       d.Config.Phone,
+			"plate":       d.Config.Plate,
+			"plate_color": d.Config.PlateColor,
+			"auth_code":   d.Config.AuthCode,
+			"imei":        d.Config.IMEI,
+			"vin":         d.Config.VIN,
+			"iccid":       d.Config.ICCID,
+			"start_lat":   d.Config.StartLat,
+			"start_lon":   d.Config.StartLon,
+			"state":       d.State().String(),
+			"target":      d.Config.TargetAddr,
+			"interval":    d.Config.LocationInterval,
+			"heartbeat":   d.Config.HeartbeatInterval,
 		})
 	}
 	c.JSON(http.StatusOK, gin.H{"devices": list})
@@ -154,8 +334,36 @@ func (h *Handler) CreateDevice(c *gin.Context) {
 	if cfg.ID == "" {
 		cfg.ID = cfg.Phone
 	}
-	if err := h.engine.CreateDevice(&cfg); err != nil {
+	if cfg.Phone == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": "终端手机号（phone）不能为空"})
+		return
+	}
+	// ARCH-02：config.yaml simulator.* 作为新建设备的默认值兜底
+	if cfg.Protocol == "" {
+		if h.simCfg.DefaultProtocol != "" {
+			cfg.Protocol = h.simCfg.DefaultProtocol
+		} else {
+			cfg.Protocol = "jt808"
+		}
+	}
+	if cfg.HeartbeatInterval <= 0 && h.simCfg.HeartbeatInterval > 0 {
+		cfg.HeartbeatInterval = h.simCfg.HeartbeatInterval
+	}
+	if cfg.LocationInterval <= 0 && h.simCfg.LocationInterval > 0 {
+		cfg.LocationInterval = h.simCfg.LocationInterval
+	}
+	if cfg.ReconnectInterval <= 0 && h.simCfg.ReconnectInterval > 0 {
+		cfg.ReconnectInterval = h.simCfg.ReconnectInterval
+	}
+	if cfg.TargetAddr == "" {
+		cfg.TargetAddr = h.activeTargetAddr()
+	}
+	if err := validateTargetAddr(cfg.TargetAddr); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": err.Error()})
+		return
+	}
+	if err := h.engine.CreateDevice(&cfg); err != nil {
+		c.JSON(http.StatusConflict, gin.H{"success": false, "error": err.Error()})
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"success": true, "id": cfg.ID})
@@ -184,10 +392,10 @@ func (h *Handler) StartDevice(c *gin.Context) {
 	if err := h.engine.StartDevice(c.Request.Context(), id); err != nil {
 		errMsg := err.Error()
 		if strings.Contains(errMsg, "connectex: No connection") || strings.Contains(errMsg, "connection refused") {
-			c.JSON(http.StatusOK, gin.H{"success": false, "error": "无法连接到目标平台，请确认目标地址是否正确且平台已启动", "error_type": "connection_failed"})
+			c.JSON(http.StatusBadGateway, gin.H{"success": false, "error": "无法连接到目标平台，请确认目标地址是否正确且平台已启动", "error_type": "connection_failed"})
 			return
 		}
-		c.JSON(http.StatusOK, gin.H{"success": false, "error": errMsg})
+		c.JSON(http.StatusInternalServerError, gin.H{"success": false, "error": errMsg})
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"success": true, "message": "设备已启动"})
@@ -196,7 +404,7 @@ func (h *Handler) StartDevice(c *gin.Context) {
 func (h *Handler) StopDevice(c *gin.Context) {
 	id := c.Param("id")
 	if err := h.engine.StopDevice(id); err != nil {
-		c.JSON(http.StatusOK, gin.H{"success": false, "error": err.Error()})
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": err.Error()})
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"success": true, "message": "设备已停止"})
@@ -209,6 +417,81 @@ func (h *Handler) DeleteDevice(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"success": true})
+}
+
+// UpdateDevice 更新设备配置（PUT /devices/:id，ARCH-04）
+func (h *Handler) UpdateDevice(c *gin.Context) {
+	id := c.Param("id")
+	var cfg base.DeviceConfig
+	if err := c.ShouldBindJSON(&cfg); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": err.Error()})
+		return
+	}
+	if err := h.engine.UpdateDevice(id, &cfg); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "message": "设备已更新（重启设备后生效）"})
+}
+
+// BatchStartDevices 批量启动设备
+func (h *Handler) BatchStartDevices(c *gin.Context) {
+	var req struct {
+		IDs []string `json:"ids"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": err.Error()})
+		return
+	}
+	started, failed := 0, 0
+	for _, id := range req.IDs {
+		if err := h.engine.StartDevice(c.Request.Context(), id); err != nil {
+			failed++
+		} else {
+			started++
+		}
+	}
+	c.JSON(http.StatusOK, gin.H{"success": failed == 0, "started": started, "failed": failed})
+}
+
+// BatchStopDevices 批量停止设备
+func (h *Handler) BatchStopDevices(c *gin.Context) {
+	var req struct {
+		IDs []string `json:"ids"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": err.Error()})
+		return
+	}
+	stopped, failed := 0, 0
+	for _, id := range req.IDs {
+		if err := h.engine.StopDevice(id); err != nil {
+			failed++
+		} else {
+			stopped++
+		}
+	}
+	c.JSON(http.StatusOK, gin.H{"success": failed == 0, "stopped": stopped, "failed": failed})
+}
+
+// BatchDeleteDevices 批量删除设备
+func (h *Handler) BatchDeleteDevices(c *gin.Context) {
+	var req struct {
+		IDs []string `json:"ids"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": err.Error()})
+		return
+	}
+	deleted, failed := 0, 0
+	for _, id := range req.IDs {
+		if err := h.engine.DeleteDevice(id); err != nil {
+			failed++
+		} else {
+			deleted++
+		}
+	}
+	c.JSON(http.StatusOK, gin.H{"success": failed == 0, "deleted": deleted, "failed": failed})
 }
 
 // ============================== 合规检查 ==============================
@@ -229,7 +512,7 @@ func (h *Handler) CheckCompliance(c *gin.Context) {
 
 	result, err := h.checker.CheckRaw(req.Protocol, req.Hex)
 	if err != nil {
-		c.JSON(http.StatusOK, gin.H{"success": false, "error": err.Error()})
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": err.Error()})
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{
@@ -288,6 +571,10 @@ func (h *Handler) RunScenario(c *gin.Context) {
 	if targetAddr == "" {
 		targetAddr = "127.0.0.1:7611"
 	}
+	if err := validateTargetAddr(targetAddr); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": err.Error()})
+		return
+	}
 
 	phone := "013800009999"
 	devCfg := &base.DeviceConfig{
@@ -310,23 +597,34 @@ func (h *Handler) RunScenario(c *gin.Context) {
 		StartLon:          116.3974,
 	}
 
-	// 创建仿真器
-	var sim engine.Simulator
-	switch scenario.Protocol {
-	case "gbt32960":
-		sim = gbt32960sim.New(devCfg)
-	default:
-		sim = jt808sim.New(devCfg)
+	// 创建仿真器（统一工厂，jt809/32960 有独立协议栈，其余协议明确报错）
+	sim, err := engine.NewSimulator(devCfg)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": err.Error()})
+		return
 	}
 
 	sim.SetOnSend(func(data []byte) {
 		// 场景设备发送的消息不计入引擎统计
 	})
 
+	// wait 动作依赖平台应答监听：链式追加一个原始接收通知（BUG-02）
+	platRespCh := make(chan struct{}, 16)
+	if r, ok := sim.(interface {
+		WrapOnRawRecv(extra base.RawDataHandler)
+	}); ok {
+		r.WrapOnRawRecv(func([]byte) {
+			select {
+			case platRespCh <- struct{}{}:
+			default:
+			}
+		})
+	}
+
 	ctx, cancelCtx := context.WithTimeout(context.Background(), 10*time.Minute)
 	if err := sim.Online(ctx); err != nil {
 		cancelCtx()
-		c.JSON(http.StatusOK, gin.H{"success": false, "error": fmt.Sprintf("设备连接失败: %v", err)})
+		c.JSON(http.StatusBadGateway, gin.H{"success": false, "error": fmt.Sprintf("设备连接失败: %v", err), "error_type": "connection_failed"})
 		return
 	}
 
@@ -340,52 +638,51 @@ func (h *Handler) RunScenario(c *gin.Context) {
 
 			switch step.Action {
 			case "send":
-				msgIDStr, _ := step.Params["msg_id"].(string)
-				logger.Debug("场景发送消息", "msg_id", msgIDStr)
+				return runScenarioSend(sim, step)
 
 			case "location":
-				speedF, _ := step.Params["speed"].(float64)
-				if speedF == 0 {
-					if speedI, ok := step.Params["speed"].(int); ok {
-						speedF = float64(speedI)
-					}
-				}
-				lat, _ := step.Params["lat"].(float64)
-				lon, _ := step.Params["lon"].(float64)
-
-				// 安全类型断言，避免 panic
-				s, ok := sim.(*jt808sim.Simulator)
-				if !ok {
-					logger.Warn("场景步骤跳过：非JT808仿真器不支持位置操作", "protocol", scenario.Protocol)
-					break
-				}
-				if lat != 0 && lon != 0 {
-					s.SetSpeed(speedF)
-					s.SetDirection(180)
-				} else {
-					s.SetSpeed(speedF)
-				}
-				s.SendLocation(s.CurLat(), s.CurLon(), uint16(speedF*10), 180)
+				return runScenarioLocation(sim, step, scenario.Protocol)
 
 			case "alarm":
+				// JT/T 808 表18 标准报警位（PROTO-04）：
+				// Bit0=紧急、Bit1=超速、Bit2=疲劳（此前映射完全颠倒）
 				alarmType, _ := step.Params["type"].(string)
-				var alarmFlag uint16
+				var alarmFlag uint32
 				switch alarmType {
-				case "overspeed":
-					alarmFlag = 0x0001
-				case "fatigue":
-					alarmFlag = 0x0002
 				case "emergency":
-					alarmFlag = 0x0004
+					alarmFlag = jt808sim.AlarmEmergency
+				case "overspeed":
+					alarmFlag = jt808sim.AlarmOverspeed
+				case "fatigue":
+					alarmFlag = jt808sim.AlarmFatigue
 				default:
-					alarmFlag = 0x0001
+					alarmFlag = jt808sim.AlarmEmergency
 				}
-				if s, ok := sim.(*jt808sim.Simulator); ok {
-					s.SendAlarm(alarmFlag)
+				switch s := sim.(type) {
+				case *jt808sim.Simulator:
+					if err := s.SendAlarm(alarmFlag); err != nil {
+						return fmt.Errorf("发送报警失败: %w", err)
+					}
+				case *gbt32960sim.Simulator:
+					if err := s.SendAlarm(uint16(alarmFlag)); err != nil {
+						return fmt.Errorf("发送报警失败: %w", err)
+					}
 				}
 
 			case "wait":
-				// 等待平台应答——已被 Delay 处理
+				// 等待平台任意应答，超时按步骤配置（默认 5 秒）报错（BUG-02）
+				timeout := 5 * time.Second
+				if d, ok := step.Params["timeout"].(float64); ok && d > 0 {
+					timeout = time.Duration(d) * time.Second
+				}
+				select {
+				case <-platRespCh:
+					logger.Debug("场景等待到平台应答", "name", step.Name)
+				case <-time.After(timeout):
+					return fmt.Errorf("步骤 %q 等待平台应答超时（%s）", step.Name, timeout)
+				case <-ctx.Done():
+					return ctx.Err()
+				}
 
 			case "disconnect":
 				sim.Offline()
@@ -403,6 +700,101 @@ func (h *Handler) RunScenario(c *gin.Context) {
 	}()
 
 	c.JSON(http.StatusOK, gin.H{"success": true, "message": "场景已启动: " + req.Name})
+}
+
+// runScenarioSend 真实发送场景步骤指定的协议消息（BUG-02 修复：此前仅打日志不发包）
+func runScenarioSend(sim engine.Simulator, step *engine.ScenarioStep) error {
+	msgIDStr, _ := step.Params["msg_id"].(string)
+	switch s := sim.(type) {
+	case *jt808sim.Simulator:
+		switch msgIDStr {
+		case "0x0100", "register":
+			// 复用仿真器注册逻辑不可行（私有），按配置构造注册报文
+			cfg := s.Config()
+			body := &jt808codec.RegisterMessage{
+				ProvinceID:    uint16(cfg.ProvinceID),
+				CityID:        uint16(cfg.CityID),
+				Manufacturer:  cfg.Manufacturer,
+				TerminalModel: cfg.TerminalModel,
+				TerminalID:    cfg.TerminalID,
+				PlateColor:    cfg.PlateColor,
+				PlateNumber:   cfg.Plate,
+				VIN:           cfg.VIN,
+			}
+			data, err := s.EncodeMessage(jt808codec.MsgIDRegister, body)
+			if err != nil {
+				return fmt.Errorf("编码注册报文失败: %w", err)
+			}
+			return s.Send(data)
+		case "0x0102", "auth":
+			cfg := s.Config()
+			data, err := s.EncodeMessage(jt808codec.MsgIDAuth, &jt808codec.AuthMessage{AuthCode: cfg.AuthCode, IMEI: cfg.IMEI})
+			if err != nil {
+				return fmt.Errorf("编码鉴权报文失败: %w", err)
+			}
+			return s.Send(data)
+		case "0x0002", "heartbeat":
+			data, err := s.EncodeMessage(jt808codec.MsgIDHeartbeat, &jt808codec.HeartbeatMessage{})
+			if err != nil {
+				return fmt.Errorf("编码心跳报文失败: %w", err)
+			}
+			return s.Send(data)
+		case "0x0704", "location_batch":
+			loc := &jt808codec.LocationMessage{
+				StatusFlag: jt808sim.DefaultStatusFlag,
+				Latitude:   s.CurLat(),
+				Longitude:  s.CurLon(),
+				Altitude:   jt808sim.DefaultAltitude,
+				Speed:      uint16(s.CurSpeed() * 10),
+				Direction:  s.CurDir(),
+				Time:       time.Now().Format("060102150405"),
+			}
+			batch := &jt808codec.LocationBatchMessage{Type: 0, Items: []*jt808codec.LocationMessage{loc}}
+			data, err := s.EncodeMessage(jt808codec.MsgIDLocationBatch, batch)
+			if err != nil {
+				return fmt.Errorf("编码批量位置失败: %w", err)
+			}
+			return s.Send(data)
+		default:
+			// 支持直接发送自定义 hex 报文
+			if hexStr, ok := step.Params["hex"].(string); ok && hexStr != "" {
+				raw, err := hex.DecodeString(strings.TrimSpace(hexStr))
+				if err != nil {
+					return fmt.Errorf("场景 hex 报文解码失败: %w", err)
+				}
+				return s.Send(raw)
+			}
+			return fmt.Errorf("场景 send 步骤不支持的 msg_id: %s", msgIDStr)
+		}
+	default:
+		return fmt.Errorf("协议不支持 send 步骤: %s", msgIDStr)
+	}
+}
+
+// runScenarioLocation 场景位置动作：使用步骤提供的坐标并回传发送错误
+func runScenarioLocation(sim engine.Simulator, step *engine.ScenarioStep, protocol string) error {
+	speedF, _ := step.Params["speed"].(float64)
+	if speedF == 0 {
+		if speedI, ok := step.Params["speed"].(int); ok {
+			speedF = float64(speedI)
+		}
+	}
+	lat, _ := step.Params["lat"].(float64)
+	lon, _ := step.Params["lon"].(float64)
+
+	s, ok := sim.(*jt808sim.Simulator)
+	if !ok {
+		return fmt.Errorf("协议 %s 不支持位置动作", protocol)
+	}
+	if lat != 0 && lon != 0 {
+		// 使用步骤配置的坐标（此前被忽略，见 BUG-02）
+		s.SetPosition(lat, lon)
+	}
+	s.SetSpeed(speedF)
+	if err := s.SendLocation(s.CurLat(), s.CurLon(), uint16(speedF*10), s.CurDir()); err != nil {
+		return fmt.Errorf("发送位置失败: %w", err)
+	}
+	return nil
 }
 
 func (h *Handler) StopScenario(c *gin.Context) {
@@ -457,8 +849,8 @@ func (h *Handler) RunStress(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": "持续时间必须在 1-3600 秒之间"})
 		return
 	}
-	if cfg.TargetAddr == "" {
-		c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": "目标地址不能为空"})
+	if err := validateTargetAddr(cfg.TargetAddr); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "error": err.Error()})
 		return
 	}
 	if cfg.PhoneStart == "" {

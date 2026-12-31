@@ -94,30 +94,30 @@ func (c *JT809Codec) ParseHeader(data []byte) (*Header, int, error) {
 	h.MsgEncrypt = data[17]
 	h.EncryptKey = binary.BigEndian.Uint32(data[18:22])
 
-	// 版本检测策略：
-	// 1. 优先通过 Version 字段第一个字节判断：0x01 = 2019 版
-	// 2. 如果 Version[0] != 0x01，按长度无法区分 2011/2019：
-	//    两种头长假设都与 MsgLength 自洽（2011 版只是把 2019 版头部的
-	//    8 字节 UTC 时间戳当作消息体前缀），因此借助 2019 版头部特有的
-	//    UTC 时间戳字段做兜底：MsgLength 与数据长度吻合且 data[22:30]
-	//    是合理的 Unix 时间戳（秒/毫秒）时判定为 2019 版。
-	// 3. 否则回退到 2011 版
+	// 版本检测策略（PROTO-10 修正）：
+	// 2011/2019 头长的 MsgLength 长度校验在两种假设下均自洽（长度字段本身
+	// 依赖头长假设），无法单独作为判据；以 2019 版头部特有的 UTC 时间戳字段
+	// 合理性为主信号，显式 Version[0]==0x01 仅在长度自洽时作为辅助依据。
+	// （此前仅凭 Version[0]==0x01 判定，会把 2011 版版本号 1.0.0 误判为 2019）
 	is2019 := false
-	if len(h.Version) >= 1 && h.Version[0] == 0x01 {
+	msgLen2019OK := len(data) >= HeaderLen2019 &&
+		(int(h.MsgLength)-checksumLen == len(data) || int(h.MsgLength)-checksumLen-1 == len(data))
+	if len(data) >= HeaderLen2019 && plausibleUTCTimestamp(data[22:30]) && msgLen2019OK {
 		is2019 = true
-	} else if len(data) >= HeaderLen2019 {
-		bodyLen2019 := int(h.MsgLength) - HeaderLen2019 - checksumLen - 1 // -1 for endflag
-		if bodyLen2019 >= 0 && HeaderLen2019+bodyLen2019 == len(data) && plausibleUTCTimestamp(data[22:30]) {
-			is2019 = true
-		}
+	} else if msgLen2019OK && len(h.Version) >= 1 && h.Version[0] == 0x01 &&
+		len(data) >= HeaderLen2019 && plausibleUTCTimestamp(data[22:30]) {
+		is2019 = true
 	}
 
 	if is2019 && len(data) >= HeaderLen2019 {
 		h.VersionFlag = 1
 		h.UTCTime = binary.BigEndian.Uint64(data[22:30])
-		bodyLen2019 := int(h.MsgLength) - HeaderLen2019 - checksumLen - 1
+		bodyLen2019 := int(h.MsgLength) - HeaderLen2019 - checksumLen
 		if bodyLen2019 < 0 {
-			bodyLen2019 = int(h.MsgLength) - HeaderLen2019 - checksumLen
+			bodyLen2019 = 0
+		}
+		if bodyLen2019 > len(data)-HeaderLen2019 {
+			bodyLen2019 = len(data) - HeaderLen2019
 		}
 		h.BodyLength = uint16(bodyLen2019)
 		return h, HeaderLen2019, nil
@@ -125,13 +125,13 @@ func (c *JT809Codec) ParseHeader(data []byte) (*Header, int, error) {
 
 	// 2011 版：头长 22 字节
 	h.VersionFlag = 0
-	bodyLen2011 := int(h.MsgLength) - HeaderLen2011 - checksumLen - 1 // -1 for endflag
+	bodyLen2011 := int(h.MsgLength) - HeaderLen2011 - checksumLen
 	if bodyLen2011 < 0 {
-		// 可能 MsgLength 不含 endflag
-		bodyLen2011 = int(h.MsgLength) - HeaderLen2011 - checksumLen
-		if bodyLen2011 < 0 {
-			return nil, 0, fmt.Errorf("809 invalid MsgLength %d for header %d", h.MsgLength, HeaderLen2011)
-		}
+		return nil, 0, fmt.Errorf("809 invalid MsgLength %d for header %d", h.MsgLength, HeaderLen2011)
+	}
+	if bodyLen2011 > len(data)-HeaderLen2011 {
+		// 兼容把结束符计入 MsgLength 的实现
+		bodyLen2011 = len(data) - HeaderLen2011
 	}
 	h.BodyLength = uint16(bodyLen2011)
 	return h, HeaderLen2011, nil
@@ -165,10 +165,12 @@ func (c *JT809Codec) EncodeHeader(h *Header) ([]byte, error) {
 	return buf, nil
 }
 
-// calcCRC16 计算 CRC16 校验码（与 SmallChi/JT809 的 WriteCRC16 一致）
-// 使用 CRC-16/XMODEM 算法
+// calcCRC16 计算 CRC16 校验码
+// 使用 CRC-16/CCITT-FALSE（初值 0xFFFF，多项式 0x1021），
+// 为 JT/T 809 标准与主流平台实现所采用；此前误用初值 0x0000 的
+// XMODEM 变体导致与标准平台校验失败（PROTO-10）
 func calcCRC16(data []byte) uint16 {
-	crc := uint16(0)
+	crc := uint16(0xFFFF)
 	for _, b := range data {
 		crc ^= uint16(b) << 8
 		for i := 0; i < 8; i++ {
@@ -187,12 +189,12 @@ func (c *JT809Codec) Encode(h *Header, body []byte) ([]byte, error) {
 	headerLen := headerLenByVersion(h.VersionFlag)
 	bodyLen := len(body)
 	h.BodyLength = uint16(bodyLen)
-	// MsgLength = header + body + CRC16(2) + endflag(1)
-	h.MsgLength = uint32(headerLen + bodyLen + checksumLen + 1)
+	// MsgLength = header + body + CRC16(2)，不含转义与首尾标记（JT/T 809 标准定义）
+	h.MsgLength = uint32(headerLen + bodyLen + checksumLen)
 
-	// 2019 版设置 UTC 时间戳
+	// 2019 版设置 UTC 时间戳（默认秒级，国标为 UTC 秒；此前误写毫秒导致对端解析为 1970 年附近，见 PROTO-10）
 	if h.VersionFlag == 1 && h.UTCTime == 0 {
-		h.UTCTime = uint64(time.Now().UnixMilli())
+		h.UTCTime = uint64(time.Now().Unix())
 	}
 
 	headerBytes, err := c.EncodeHeader(h)

@@ -602,3 +602,38 @@ td:first-child{font-weight:500}
     text-transform:uppercase;letter-spacing:0.5px;font-weight:600;flex-shrink:0;
 }
 .detail-value{color:var(--text);font-size:13px}
+
+/* ==================== 响应式与可访问性（UX-07） ==================== */
+/* 键盘焦点可见 */
+.nav-item:focus-visible,
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible{
+    outline:2px solid var(--accent);
+    outline-offset:1px;
+}
+/* 用户的动效偏好：减少动画 */
+@media (prefers-reduced-motion: reduce){
+    *,*::before,*::after{animation-duration:0.01ms !important;animation-iteration-count:1 !important;transition-duration:0.01ms !important;}
+}
+/* 1024px：收窄侧栏、单列网格 */
+@media (max-width: 1024px){
+    .sidebar{width:64px}
+    .sidebar .nav-text,.sidebar-header .title-block,.sidebar-footer span:last-child{display:none}
+    .grid-2,.grid-3,.grid-4{grid-template-columns:1fr}
+    .stat-grid{grid-template-columns:1fr 1fr !important}
+}
+/* 768px：移动端抽屉式侧栏 */
+@media (max-width: 768px){
+    .app{flex-direction:column}
+    .sidebar{width:100%;height:auto;flex-direction:row;overflow-x:auto}
+    .sidebar::after{display:none}
+    .sidebar-header{flex-shrink:0}
+    .nav-section{display:flex;flex-direction:row;gap:4px;overflow-x:auto;flex:1}
+    .nav-item{white-space:nowrap;padding:10px 12px}
+    .sidebar-footer{display:none}
+    .main{padding:12px !important;overflow:auto}
+    .stat-grid{grid-template-columns:1fr !important}
+    table{font-size:12px}
+}

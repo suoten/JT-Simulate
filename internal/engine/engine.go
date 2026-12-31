@@ -3,20 +3,25 @@ package engine
 import (
 	"context"
 	"fmt"
+	"sort"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/suoten/jt-simulate/internal/logger"
 	"github.com/suoten/jt-simulate/internal/simulator/base"
+	"github.com/suoten/jt-simulate/pkg/codec/gbt32960"
+	jt809codec "github.com/suoten/jt-simulate/pkg/codec/jt809"
 	gbt32960sim "github.com/suoten/jt-simulate/internal/simulator/gbt32960"
+	jt809sim "github.com/suoten/jt-simulate/internal/simulator/jt809"
 	jt808sim "github.com/suoten/jt-simulate/internal/simulator/jt808"
 	"github.com/suoten/jt-simulate/internal/storage"
 	"github.com/suoten/jt-simulate/pkg/codec/jt808"
 )
 
 // BroadcastFunc 消息广播函数（用于WebSocket实时监控）
-type BroadcastFunc func(direction, phone, msgName, msgID string, raw []byte)
+// protocol 为设备实际协议（ARCH-01）
+type BroadcastFunc func(direction, phone, protocol, msgName, msgID string, raw []byte)
 
 // Simulator 接口：统一仿真器行为
 type Simulator interface {
@@ -72,7 +77,15 @@ type EngineStats struct {
 
 // New 创建引擎
 func New() *Engine {
-	s := storage.New("data/devices.json")
+	return NewWithStorage("data/devices.json")
+}
+
+// NewWithStorage 创建引擎并指定设备持久化路径（ARCH-02：config.yaml storage.path 生效）
+func NewWithStorage(path string) *Engine {
+	if path == "" {
+		path = "data/devices.json"
+	}
+	s := storage.New(path)
 	rootCtx, rootCancel := context.WithCancel(context.Background())
 	return &Engine{
 		devices:    make(map[string]*DeviceInfo),
@@ -149,17 +162,26 @@ func (e *Engine) SetBroadcast(fn BroadcastFunc) {
 }
 
 // createSimulator 根据协议创建仿真器
+// ARCH-01：不再把非 808 协议静默伪装成 JT808 仿真器；
+// jt809 使用独立协议栈仿真，其余扩展协议明确告知仅支持编解码层
 func createSimulator(cfg *base.DeviceConfig) (Simulator, error) {
 	switch cfg.Protocol {
-	case "jt808", "jt1078", "jt905", "jt1045", "jt1253":
+	case "jt808":
 		return jt808sim.New(cfg), nil
+	case "jt809":
+		return jt809sim.New(cfg), nil
 	case "gbt32960":
 		return gbt32960sim.New(cfg), nil
-	case "jt809":
-		return jt808sim.New(cfg), nil
+	case "jt1078", "jt905", "jt1045", "jt1253":
+		return nil, fmt.Errorf("协议 %s 当前支持报文工坊编解码与合规检查，暂不支持设备仿真；设备仿真请选择 jt808 / jt809 / gbt32960", cfg.Protocol)
 	default:
 		return nil, fmt.Errorf("unsupported protocol: %s", cfg.Protocol)
 	}
+}
+
+// NewSimulator 按协议创建仿真器实例（供场景/压测等模块复用统一工厂）
+func NewSimulator(cfg *base.DeviceConfig) (Simulator, error) {
+	return createSimulator(cfg)
 }
 
 // CreateDevice 创建设备
@@ -188,7 +210,7 @@ func (e *Engine) CreateDevice(cfg *base.DeviceConfig) error {
 
 	atomic.AddInt64(&e.stats.TotalDevices, 1)
 
-	go e.SaveDevices()
+	e.SaveDevices()
 
 	logger.Info("设备已创建", "device_id", cfg.ID, "protocol", cfg.Protocol)
 	return nil
@@ -209,9 +231,12 @@ func (e *Engine) attachCallbacks(deviceID string, info *DeviceInfo) {
 		if from != base.StateOnline && to == base.StateOnline {
 			atomic.AddInt64(&e.stats.OnlineDevices, 1)
 		} else if from == base.StateOnline && to != base.StateOnline {
-			cur := atomic.LoadInt64(&e.stats.OnlineDevices)
-			if cur > 0 {
-				atomic.AddInt64(&e.stats.OnlineDevices, -1)
+			// CAS 循环防止并发扣减为负数（BUG-08）
+			for {
+				cur := atomic.LoadInt64(&e.stats.OnlineDevices)
+				if cur <= 0 || atomic.CompareAndSwapInt64(&e.stats.OnlineDevices, cur, cur-1) {
+					break
+				}
 			}
 		}
 		logger.Debug("设备状态变更", "device_id", deviceID, "from", from.String(), "to", to.String())
@@ -223,14 +248,8 @@ func (e *Engine) attachCallbacks(deviceID string, info *DeviceInfo) {
 		bc := e.broadcast
 		e.mu.RUnlock()
 		if bc != nil {
-			codec := jt808.NewCodec()
-			if msg, err := codec.Decode(data); err == nil {
-				msgName := jt808.MsgName(msg.Header.MsgID)
-				bc("up", phone, msgName,
-					fmt.Sprintf("0x%04X", msg.Header.MsgID), data)
-			} else {
-				bc("up", phone, protocol, "", data)
-			}
+			msgName, msgID := describeFrame(protocol, data)
+			bc("up", phone, protocol, msgName, msgID, data)
 		}
 	})
 
@@ -239,19 +258,9 @@ func (e *Engine) attachCallbacks(deviceID string, info *DeviceInfo) {
 		bc := e.broadcast
 		e.mu.RUnlock()
 		if bc != nil {
-			codec := jt808.NewCodec()
-			frames := jt808.SplitByDelimiter(data)
-			if len(frames) == 0 {
-				frames = [][]byte{data}
-			}
-			for _, frame := range frames {
-				if msg, err := codec.Decode(frame); err == nil {
-					msgName := jt808.MsgName(msg.Header.MsgID)
-					bc("down", phone, msgName,
-						fmt.Sprintf("0x%04X", msg.Header.MsgID), frame)
-				} else {
-					bc("down", phone, "未知", "", frame)
-				}
+			for _, frame := range splitDownFrames(protocol, data) {
+				name, msgID := describeFrame(protocol, frame)
+				bc("down", phone, protocol, name, msgID, frame)
 			}
 		}
 	})
@@ -321,7 +330,7 @@ func (e *Engine) DeleteDevice(deviceID string) error {
 	}
 	atomic.AddInt64(&e.stats.TotalDevices, -1)
 
-	go e.SaveDevices()
+	e.SaveDevices()
 
 	logger.Info("删除设备", "device_id", deviceID)
 	return nil
@@ -348,7 +357,124 @@ func (e *Engine) ListDevices() []*DeviceInfo {
 	for _, info := range e.devices {
 		list = append(list, info)
 	}
+	// 按 ID 稳定排序，避免前端表格每 5 秒刷新时行序跳动（BUG-08）
+	sort.Slice(list, func(i, j int) bool { return list[i].Config.ID < list[j].Config.ID })
 	return list
+}
+
+// UpdateDevice 更新设备配置（未启动的设备直接替换配置；在线设备需重启生效）（ARCH-04）
+func (e *Engine) UpdateDevice(deviceID string, cfg *base.DeviceConfig) error {
+	e.mu.RLock()
+	info, ok := e.devices[deviceID]
+	e.mu.RUnlock()
+	if !ok {
+		return fmt.Errorf("device %s not found", deviceID)
+	}
+	if info.State() != base.StateOffline {
+		return fmt.Errorf("device %s is running, stop it before updating", deviceID)
+	}
+
+	sim, err := createSimulator(cfg)
+	if err != nil {
+		return err
+	}
+
+	e.mu.Lock()
+	cfg.ID = deviceID
+	old := e.devices[deviceID]
+	e.devices[deviceID] = &DeviceInfo{Config: cfg, Simulator: sim}
+	e.mu.Unlock()
+	_ = old
+
+	if cfg.Protocol == old.Config.Protocol {
+		// 复用旧配置的回调注入方式重新挂载
+		e.attachCallbacks(deviceID, e.devices[deviceID])
+	} else {
+		e.attachCallbacks(deviceID, e.devices[deviceID])
+	}
+
+	e.SaveDevices()
+	logger.Info("设备已更新", "device_id", deviceID)
+	return nil
+}
+
+// splitDownFrames 按协议切分下行数据为完整帧
+func splitDownFrames(protocol string, data []byte) [][]byte {
+	switch protocol {
+	case "gbt32960":
+		// 32960 无分隔符转义，按帧头+声明长度切分
+		var frames [][]byte
+		for i := 0; i < len(data); {
+			if i+24 > len(data) || data[i] != 0x23 || data[i+1] != 0x23 {
+				break
+			}
+			bodyLen := int(data[22+i])<<8 | int(data[23+i])
+			end := i + 24 + bodyLen + 1
+			if end > len(data) {
+				frames = append(frames, data[i:])
+				break
+			}
+			frames = append(frames, data[i:end])
+			i = end
+		}
+		if len(frames) == 0 {
+			frames = [][]byte{data}
+		}
+		return frames
+	case "jt809":
+		var frames [][]byte
+		start := -1
+		for i := 0; i < len(data); i++ {
+			if data[i] == 0x5B && start == -1 {
+				start = i
+			} else if data[i] == 0x5D && start != -1 {
+				frames = append(frames, data[start:i+1])
+				start = -1
+			}
+		}
+		if start != -1 {
+			frames = append(frames, data[start:])
+		}
+		if len(frames) == 0 {
+			frames = [][]byte{data}
+		}
+		return frames
+	default: // jt808 按 0x7E 分隔
+		frames := jt808.SplitByDelimiter(data)
+		if len(frames) == 0 {
+			frames = [][]byte{data}
+		}
+		return frames
+	}
+}
+
+// frameInfo describeFrame 返回 (msgName, msgID) 描述；解码失败时回退协议名
+func describeFrame(protocol string, data []byte) (string, string) {
+	switch protocol {
+	case "gbt32960":
+		if len(data) >= 24 {
+			pkt, err := gbt32960.Decode(data)
+			if err == nil {
+				return gbt32960.MsgTypeString(pkt.Header.CmdFlag),
+					fmt.Sprintf("0x%02X", pkt.Header.CmdFlag)
+			}
+		}
+		return protocol, ""
+	case "jt809":
+		if len(data) > 10 {
+			h, _, err := jt809codec.NewCodec().Decode(data)
+			if err == nil {
+				return jt809codec.MsgName(h.MsgID), fmt.Sprintf("0x%04X", h.MsgID)
+			}
+		}
+		return protocol, ""
+	default:
+		codec := jt808.NewCodec()
+		if msg, err := codec.Decode(data); err == nil {
+			return jt808.MsgName(msg.Header.MsgID), fmt.Sprintf("0x%04X", msg.Header.MsgID)
+		}
+		return protocol, ""
+	}
 }
 
 // GetStats 获取统计

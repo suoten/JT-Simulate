@@ -218,12 +218,12 @@ type trajSample struct {
 var sampleFiles = map[string]trajSample{
 	"beijing-loop": {
 		ContentType:  "application/gpx+xml",
-		Candidates:   []string{"示例-北京环路.gpx", "sample-beijing-loop.gpx"},
+		Candidates:   []string{"sample-beijing-loop.gpx", "示例-北京环路.gpx"}, // 仓库统一 ASCII 文件名（ENG-05），中文名仅兼容旧发布包
 		DownloadName: "示例-北京环路.gpx",
 	},
 	"changan-jie": {
 		ContentType:  "text/plain; charset=utf-8",
-		Candidates:   []string{"示例-长安街直线.txt", "sample-changanjie.txt"},
+		Candidates:   []string{"sample-changanjie.txt", "示例-长安街直线.txt"},
 		DownloadName: "示例-长安街直线.txt",
 	},
 }
