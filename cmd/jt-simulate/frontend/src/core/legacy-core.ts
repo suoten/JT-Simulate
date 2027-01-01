@@ -63,7 +63,7 @@ declare global {
   }
 }
 
-const API = '/api/v1';
+export const API = '/api/v1';
 
 // ---------- Token 管理（服务模式认证，SEC-06） ----------
 
@@ -99,7 +99,7 @@ const API = '/api/v1';
 })();
 
 // fetch 包装器：自动注入 Authorization header；401 时弹出 Token 输入引导（UX-05）
-async function _fetch(url: string, opt: RequestInit = {}): Promise<Response> {
+export async function _fetch(url: string, opt: RequestInit = {}): Promise<Response> {
   opt.headers = opt.headers ?? {};
   if (window.AUTH_TOKEN) {
     (opt.headers as Record<string, string>)['Authorization'] = 'Bearer ' + window.AUTH_TOKEN;
@@ -122,7 +122,7 @@ async function _fetch(url: string, opt: RequestInit = {}): Promise<Response> {
   return r;
 }
 
-function promptForToken(after?: () => void): void {
+export function promptForToken(after?: () => void): void {
   const overlay = document.createElement('div');
   overlay.className = 'modal-overlay';
   overlay.onclick = (e) => {
@@ -157,7 +157,7 @@ function promptForToken(after?: () => void): void {
 }
 
 // BUG-01：修复三元运算符与字符串拼接优先级错误（HTTPS 下 base 丢失 host）
-function _wsUrl(path: string): string {
+export function _wsUrl(path: string): string {
   const scheme = location.protocol === 'https:' ? 'wss://' : 'ws://';
   let base = scheme + location.host + path;
   if (window.AUTH_TOKEN) {
@@ -166,7 +166,7 @@ function _wsUrl(path: string): string {
   return base;
 }
 
-function copyToClipboard(text: string): void {
+export function copyToClipboard(text: string): void {
   // UX-08：优先使用现代 Clipboard API，降级 execCommand
   if (navigator.clipboard && navigator.clipboard.writeText) {
     navigator.clipboard.writeText(text).then(
@@ -178,7 +178,7 @@ function copyToClipboard(text: string): void {
   _legacyCopy(text);
 }
 
-function _legacyCopy(text: string): void {
+export function _legacyCopy(text: string): void {
   const ta = document.createElement('textarea');
   ta.value = text;
   ta.style.position = 'fixed';
@@ -194,13 +194,13 @@ function _legacyCopy(text: string): void {
   document.body.removeChild(ta);
 }
 
-function copyEncodeOutput(): void {
+export function copyEncodeOutput(): void {
   const el = document.getElementById('encode-output');
   if (el) copyToClipboard(el.textContent ?? '');
 }
 
 // EASE-08：Toast 改为可堆叠队列（不再互相覆盖），错误提示停留更久
-function toast(msg: string, type?: string): void {
+export function toast(msg: string, type?: string): void {
   let wrap = document.getElementById('toast-stack');
   if (!wrap) {
     wrap = document.createElement('div');
@@ -230,7 +230,7 @@ function toast(msg: string, type?: string): void {
 
 // T6：支持设备仿真的协议白名单（能力矩阵与 README 一致；
 // 1078/905/1045/1253 仅支持报文工坊编解码与合规检查，创建设备前提前提示）
-const SIMULATABLE_PROTOCOLS: Record<string, number> = { jt808: 1, jt809: 1, gbt32960: 1 };
+export const SIMULATABLE_PROTOCOLS: Record<string, number> = { jt808: 1, jt809: 1, gbt32960: 1 };
 
 // EASE-08：Esc 关闭最上层弹窗
 document.addEventListener('keydown', (e: KeyboardEvent) => {
@@ -290,23 +290,23 @@ const ICO: Record<string, string> = {
   save: '<svg viewBox="0 0 24 24"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><path d="M17 21v-8H7v8M7 3v5h8"/></svg>',
 };
 
-function icon(name: string, cls?: string): string {
+export function icon(name: string, cls?: string): string {
   return '<span class="' + (cls || 'card-icon') + '">' + (ICO[name] || ICO.empty) + '</span>';
 }
-function btnIcon(name: string): string {
+export function btnIcon(name: string): string {
   return '<span class="btn-icon">' + (ICO[name] || ICO.empty) + '</span>';
 }
 
-function FI(id: string, l: string, v?: string): string {
+export function FI(id: string, l: string, v?: string): string {
   return '<div class="form-group"><label>' + l + '</label><input type="text" id="f-' + id + '" value="' + escH(v || '') + '"></div>';
 }
-function NI(id: string, l: string, v?: string): string {
+export function NI(id: string, l: string, v?: string): string {
   return '<div class="form-group"><label>' + l + '</label><input type="number" id="f-' + id + '" value="' + escH(v || '0') + '"></div>';
 }
-function pO(): string {
+export function pO(): string {
   return PROTOCOLS.map((p) => '<option value="' + p.id + '">' + p.name + '</option>').join('');
 }
-function stateBadge(state?: string): string {
+export function stateBadge(state?: string): string {
   const colors: Record<string, string> = {
     online: 'badge-green',
     connecting: 'badge-yellow',
@@ -331,18 +331,18 @@ function stateBadge(state?: string): string {
         : '<span class="state-dot dot-offline"></span>';
   return dot + '<span class="badge ' + c + '">' + l + '</span>';
 }
-function locF(): string {
+export function locF(): string {
   return '<div class="grid-2">' + NI('latitude', '纬度', '39.9093') + NI('longitude', '经度', '116.3974') + NI('speed', '速度(km/h)', '60') + NI('direction', '方向(0-359)', '180') + '</div>';
 }
-function vehF(): string {
+export function vehF(): string {
   return NI('vehicle_color', '车牌颜色(0-9)', '1') + FI('vehicle_plate', '车牌号', '京A12345');
 }
 
 // 导航（UX-03：统一按 data-page 查找，不再用数字下标）
-function navEl(page: string): Element | null {
+export function navEl(page: string): Element | null {
   return document.querySelector('.nav-item[data-page="' + page + '"]');
 }
-function gotoPage(n: string): void {
+export function gotoPage(n: string): void {
   showPage(n, navEl(n));
 }
 document.querySelectorAll<HTMLElement>('.nav-item').forEach((el) => {
@@ -358,7 +358,7 @@ document.querySelectorAll<HTMLElement>('.nav-item').forEach((el) => {
 });
 
 // PERF-08：统一清理页面轮询定时器（状态存 window，与 app-pages.js 共享）
-function clearPageTimers(): void {
+export function clearPageTimers(): void {
   const keys = ['dashTimer', 'devTimer', 'stressTimer', 'scenarioTimer', 'trajTimer'] as const;
   keys.forEach((k) => {
     const t = window[k];
@@ -367,7 +367,7 @@ function clearPageTimers(): void {
   });
 }
 
-function showPage(n: string, el?: Element | null): void {
+export function showPage(n: string, el?: Element | null): void {
   clearPageTimers();
   const currentWs = window.ws;
   if (n !== 'monitor' && currentWs) {
@@ -415,7 +415,9 @@ interface StatsResponse {
   total_messages?: number;
 }
 
-function renderDashboard(): void {
+export function renderDashboard(): void {
+  const dashPage = document.getElementById('page-dashboard');
+  if (!dashPage) return; // 可测性：jsdom 单测环境无页面骨架
   const b = PROTOCOLS.map((p) => {
     const vs = p.vs.map((v) => '<span class="badge badge-blue" style="margin:2px">' + v.l + '</span>').join('');
     return '<div style="margin-bottom:8px"><span style="color:#4fc3f7;margin-right:8px">' + p.name + ':</span>' + vs + '</div>';
@@ -448,7 +450,7 @@ function renderDashboard(): void {
   window.dashTimer = setInterval(loadStats, 3000);
 }
 
-async function loadStats(): Promise<void> {
+export async function loadStats(): Promise<void> {
   try {
     const r = await _fetch(API + '/stats');
     const d = (await r.json()) as StatsResponse;
@@ -469,7 +471,7 @@ async function loadStats(): Promise<void> {
   }
 }
 
-function updateSidebarStatus(ok: boolean): void {
+export function updateSidebarStatus(ok: boolean): void {
   const f = document.querySelector('.sidebar-footer span:last-child');
   const d = document.querySelector('.sidebar-footer .dot');
   if (f) f.textContent = ok ? '系统运行中' : '服务不可达';
@@ -488,7 +490,7 @@ interface DeviceResp {
   error?: string;
 }
 
-async function startDemoExperience(): Promise<void> {
+export async function startDemoExperience(): Promise<void> {
   const btn = document.getElementById('demo-start-btn') as HTMLButtonElement | null;
   if (btn) {
     btn.disabled = true;
@@ -549,7 +551,7 @@ async function startDemoExperience(): Promise<void> {
 
 // ---------- 报文工坊 ----------
 
-function renderWorkshop(): void {
+export function renderWorkshop(): void {
   document.getElementById('page-workshop')!.innerHTML =
     '<h2 class="page-title">报文工坊</h2>' +
     '<div class="card guide-card"><div style="display:flex;align-items:flex-start;gap:12px"><div style="flex-shrink:0;color:var(--accent)">' + icon('info', 'card-icon') + '</div><div><div style="color:var(--accent);font-size:13px;font-weight:600;margin-bottom:6px">使用指南</div><div style="color:var(--text-muted);font-size:12px;line-height:1.8">1. 选择协议类型和版本（如 JT/T 808-2019）<br>2. 选择消息ID（如 0x0200 位置上报）<br>3. 填写字段参数，点击「生成报文」<br>4. 生成的报文会自动填入右侧分析框，点击「分析报文」验证编解码一致性<br>5. 可将报文复制到其他工具或发送给目标平台测试</div></div></div></div>' +
@@ -557,11 +559,11 @@ function renderWorkshop(): void {
   onPC();
 }
 
-function sel(id: string): HTMLSelectElement {
+export function sel(id: string): HTMLSelectElement {
   return document.getElementById(id) as HTMLSelectElement;
 }
 
-function onPC(): void {
+export function onPC(): void {
   const p = sel('encode-protocol').value;
   const pr = PROTOCOLS.find((x) => x.id === p);
   const vs = sel('encode-version');
@@ -575,7 +577,7 @@ function onPC(): void {
   updateMID();
 }
 
-function updateMID(): void {
+export function updateMID(): void {
   const p = sel('encode-protocol').value;
   const v = sel('encode-version').value;
   const s = sel('encode-msgid');
@@ -589,7 +591,7 @@ function updateMID(): void {
   updateF();
 }
 
-function updateF(): void {
+export function updateF(): void {
   const p = sel('encode-protocol').value;
   const mid = sel('encode-msgid').value;
   const c = document.getElementById('encode-fields')!;
@@ -606,7 +608,7 @@ function updateF(): void {
 }
 
 // EASE-05：工坊字段采集兼容 select/textarea（UX-08）
-function collectEncodeFields(): Record<string, string | number> {
+export function collectEncodeFields(): Record<string, string | number> {
   const fields: Record<string, string | number> = {};
   document.querySelectorAll<HTMLInputElement | HTMLSelectElement>('#encode-fields [id^="f-"]').forEach((el) => {
     const key = el.id.substring(2);
@@ -640,7 +642,7 @@ interface AnalyzeResp {
   parsed?: unknown;
 }
 
-async function encodeMsg(): Promise<void> {
+export async function encodeMsg(): Promise<void> {
   const p = sel('encode-protocol').value;
   const v = sel('encode-version').value;
   const mid = sel('encode-msgid').value;
@@ -673,7 +675,7 @@ async function encodeMsg(): Promise<void> {
   }
 }
 
-async function analyzeMsg(): Promise<void> {
+export async function analyzeMsg(): Promise<void> {
   const p = sel('analyze-protocol').value;
   const hex = (document.getElementById('analyze-hex') as HTMLTextAreaElement).value;
   const result = document.getElementById('analyze-result')!;

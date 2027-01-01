@@ -23,17 +23,13 @@ jobs:
     - name: Verify go.mod/go.sum unchanged
       run: go mod tidy && git diff --exit-code go.mod go.sum
 
-    # F1：前端工程构建（TS 类型检查 + Vite 产出 dist；legacy 经 public 零变换接入）
+    # F1：前端工程构建（TS 类型检查 + Vite 产出 dist）+ Vitest 单测（28 用例）
     - name: Build frontend
       run: |
         cd cmd/jt-simulate/frontend
         npm ci --registry=https://registry.npmmirror.com || npm ci
         npm run build
-
-    - name: Check frontend JS syntax
-      run: |
-        node --check cmd/jt-simulate/frontend/dist/app-core.js
-        node --check cmd/jt-simulate/frontend/dist/app-pages.js
+        npm test
 
     - name: Build
       run: go build -v ./...

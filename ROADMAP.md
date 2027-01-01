@@ -111,7 +111,7 @@ v1.3.0 对深度审计报告中的 76 项问题（协议国标偏差 14、安全
 
 ### P1 —— 中期（1-2 月），对应 v1.4.0 / v1.5.0
 
-#### F1. 前端迁移 Vite + TypeScript（对应 D1，最大单项投入）🟨 第一阶段 ✅（Vite7+TS5 工程落地：legacy 经 public 零变换接入（行为不变）、TS core 层与 openapi 契约对齐挂载 JTCore、CI 前端构建必过）；第二阶段 ✅（v1.3.x：app-core.js 全量迁移 src/core/legacy-core.ts——window 全局兼容层保持 app-pages.js/内联 onclick 行为不变，共享可变状态统一走 window，escH 复用 api.ts，legacy 文件删除，tsc+build+embed 冒烟通过）；第三阶段：逐页迁移 + Vitest/Playwright 测试
+#### F1. 前端迁移 Vite + TypeScript（对应 D1，最大单项投入）✅ v1.3.x 全三阶段完成：第一阶段（Vite7+TS5 工程落地：legacy 经 public 零变换接入、TS core 层与 openapi 契约对齐挂载 JTCore、CI 前端构建必过）；第二阶段（app-core.js 全量迁移 src/core/legacy-core.ts，window 全局兼容层，embed 冒烟通过）；第三阶段（app-pages.js 全量迁移 src/pages/legacy-pages.ts 约 1100 行——7 个页面 + 7 个报文字段表单全量 TS 化，Vitest+jsdom 28 个单测全过并纳入 CI，legacy 文件 app-core.js/app-pages.js 已删除，tsc+build+test+embed 冒烟四重验证）；遗留：msgdata.js 协议字典可后续迁 TS、Playwright E2E 浏览器回归待 P2
 - **目标**：前端可构建、可类型检查、可测试；dist 产物保持现部署方式不变
 - **任务**：
   1. 建 Vite 工程，TS 渐进迁移（先 core 后 pages）
