@@ -163,6 +163,7 @@ func (h *Handler) RegisterRoutes(r *gin.Engine) {
 		api.POST("/mock/start", h.MockStart)
 		api.POST("/mock/stop", h.MockStop)
 		api.GET("/mock/status", h.MockStatus)
+		api.POST("/mock/rotate-key", h.MockRotateKey)
 
 		// 引擎统计
 		api.GET("/stats", h.GetStats)

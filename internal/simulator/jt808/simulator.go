@@ -245,6 +245,10 @@ func (s *Simulator) autoRespond(msg *types.Message) {
 		}
 		return
 
+	case jt808.MsgIDDownTransparent: // 0x8900 数据下行透传——SM4 密钥分发处理
+		s.handleKeyDistribution(msg)
+		return
+
 	case jt808.MsgIDLocationQuery: // 0x8201 查询位置——回复当前位置
 		respHeader.MsgID = jt808.MsgIDLocation
 		now := time.Now()
@@ -331,6 +335,73 @@ func (s *Simulator) autoRespond(msg *types.Message) {
 		}
 		s.sendResp(respHeader, body)
 	}
+}
+
+// handleKeyDistribution 处理 0x8900 SM4 密钥分发（F3 扩展二期）：
+// 透传类型 0x01（透传类型 + 密钥长度 + 16 字节密钥）→ 应用新密钥（未配置
+// 加密的设备由此启用加密）→ 回 0x0001 终端通用应答 + 0x0900 密钥分发应答，
+// 两者均以新密钥加密（encodeSecured 自动置加密标识）。
+// 分发帧本身不加密；解析失败则回通用应答 result=1，不改密钥。
+func (s *Simulator) handleKeyDistribution(msg *types.Message) {
+	cfg := s.Config()
+	raw, ok := msg.Body.(*jt808.RawMessage)
+	respHeader := &types.MessageHeader{
+		Phone:       cfg.Phone,
+		SeqNum:      s.NextSeqNum(),
+		Version2019: true,
+		ProtocolVer: 1,
+	}
+	if !ok || !jt808.IsSM4KeyDistTrans(raw.Data) {
+		// 非密钥分发透传（其他自定义透传数据）——按通用约定回通用应答
+		respHeader.MsgID = jt808.MsgIDTerminalGeneralResp
+		s.sendResp(respHeader, &jt808.TerminalGeneralRespMessage{
+			RespSeqNum: msg.Header.SeqNum,
+			RespMsgID:  msg.Header.MsgID,
+			Result:     0,
+		})
+		return
+	}
+
+	newKey, err := jt808.ParseSM4KeyDistBody(raw.Data)
+	if err != nil {
+		logger.Warn("SM4 密钥分发解析失败，密钥不变", "phone", cfg.Phone, "error", err)
+		respHeader.MsgID = jt808.MsgIDTerminalGeneralResp
+		s.sendResp(respHeader, &jt808.TerminalGeneralRespMessage{
+			RespSeqNum: msg.Header.SeqNum,
+			RespMsgID:  msg.Header.MsgID,
+			Result:     1,
+		})
+		return
+	}
+
+	// 应用新密钥（codec 内部有锁保护；encodeSecured 读 encrypted 标志）
+	if err := s.codec.SetSM4Key(newKey); err != nil {
+		logger.Error("SM4 新密钥设置失败", "phone", cfg.Phone, "error", err)
+		return
+	}
+	s.encrypted = true
+	logger.Info("已应用平台下发的新 SM4 密钥", "phone", cfg.Phone)
+
+	// 0x0001 终端通用应答（新密钥加密）
+	respHeader.MsgID = jt808.MsgIDTerminalGeneralResp
+	s.sendResp(respHeader, &jt808.TerminalGeneralRespMessage{
+		RespSeqNum: msg.Header.SeqNum,
+		RespMsgID:  msg.Header.MsgID,
+		Result:     0,
+	})
+
+	// 0x0900 密钥分发应答（新密钥加密）：透传类型 0x01 + 结果 0x00 成功
+	keyRespHeader := &types.MessageHeader{
+		MsgID:       jt808.MsgIDTransparentUpload,
+		Phone:       cfg.Phone,
+		SeqNum:      s.NextSeqNum(),
+		Version2019: true,
+		ProtocolVer: 1,
+	}
+	s.sendResp(keyRespHeader, &jt808.RawMessage{
+		ID:   jt808.MsgIDTransparentUpload,
+		Data: jt808.BuildSM4KeyResultBody(true),
+	})
 }
 
 // sendResp 发送应答消息

@@ -5,6 +5,7 @@
 package mockserver
 
 import (
+	"encoding/hex"
 	"fmt"
 	"net"
 	"sync"
@@ -34,13 +35,21 @@ type Server struct {
 	wg    sync.WaitGroup
 	conns map[net.Conn]struct{}
 
-	snMu     sync.Mutex
-	sn       uint16 // 平台下行流水号
+	// phones 连接 → 终端手机号（首次收到可解析的 808 帧时记录），
+	// 供平台主动下发（如 0x8900 密钥分发）构造正确的消息头
+	phones map[net.Conn]string
+
+	snMu sync.Mutex
+	sn   uint16 // 平台下行流水号
 	statConn atomic.Int64
 
 	// sm4KeyHex F3 国密扩展：配置后自动解密 SM4 加密的上行消息体，
 	// 并以 SM4 加密下行应答（预共享密钥）
 	sm4KeyHex string
+
+	// keyDistOK / keyDistFail 密钥分发（0x8900→0x0900）应答计数
+	keyDistOK   atomic.Int64
+	keyDistFail atomic.Int64
 }
 
 // SetSM4KeyHex 配置 SM4 密钥（hex 32 字符 = 16 字节；空串清除）。
@@ -60,7 +69,7 @@ func (s *Server) getSM4KeyHex() string {
 
 // New 创建演示平台
 func New() *Server {
-	return &Server{conns: make(map[net.Conn]struct{})}
+	return &Server{conns: make(map[net.Conn]struct{}), phones: make(map[net.Conn]string)}
 }
 
 // Start 启动监听（port<=0 时使用默认端口 7611）。幂等：已运行直接返回。
@@ -89,6 +98,7 @@ func (s *Server) Start(port int) error {
 	s.port = ln.Addr().(*net.TCPAddr).Port
 	s.running = true
 	s.conns = make(map[net.Conn]struct{})
+	s.phones = make(map[net.Conn]string)
 
 	s.wg.Add(1)
 	go func() {
@@ -109,9 +119,10 @@ func (s *Server) Start(port int) error {
 				s.serveConn(conn)
 				metrics.MockConns.Add(-1)
 				s.statConn.Add(-1)
-				s.mu.Lock()
-				delete(s.conns, conn)
-				s.mu.Unlock()
+			s.mu.Lock()
+			delete(s.conns, conn)
+			delete(s.phones, conn)
+			s.mu.Unlock()
 			}()
 		}
 	}()
@@ -135,6 +146,7 @@ func (s *Server) Stop() {
 		conn.Close()
 	}
 	s.conns = make(map[net.Conn]struct{})
+	s.phones = make(map[net.Conn]string)
 	s.mu.Unlock()
 
 	if ln != nil {
@@ -248,11 +260,15 @@ func (s *Server) handleJT808(conn net.Conn, frame []byte) {
 		logger.Debug("演示平台反转义失败", "error", err)
 		return
 	}
-	header, _, err := codec.ParseHeader(unescaped)
+	header, hdrLen, err := codec.ParseHeader(unescaped)
 	if err != nil {
 		logger.Debug("演示平台解析帧失败", "error", err)
 		return
 	}
+	// 记录连接对应的终端手机号（0x8900 密钥分发等平台主动下发需要）
+	s.mu.Lock()
+	s.phones[conn] = header.Phone
+	s.mu.Unlock()
 
 	var resp types.MessageBody
 	respMsgID := uint16(0)
@@ -265,8 +281,21 @@ func (s *Server) handleJT808(conn net.Conn, frame []byte) {
 		}
 		resp = reg
 		respMsgID = jt808.MsgIDRegisterResp
+	case jt808.MsgIDTransparentUpload: // 0x0900 数据上行透传 → 0x8001 + 密钥分发应答识别
+		resp = &jt808.PlatformGeneralRespMessage{
+			RespSeqNum: header.SeqNum,
+			RespMsgID:  header.MsgID,
+			Result:     0,
+		}
+		respMsgID = jt808.MsgIDPlatformGeneralResp
+		// 消息体按头中 BodyLen 截断（反转义后的数据仍含尾部 1 字节校验码）
+		bodyData := unescaped[hdrLen:]
+		if header.BodyLen > 0 && header.BodyLen <= len(bodyData) {
+			bodyData = bodyData[:header.BodyLen]
+		}
+		s.onTransparentUpload(header, bodyData)
 	case jt808.MsgIDHeartbeat, jt808.MsgIDLocation,
-		jt808.MsgIDAuth, jt808.MsgIDLocationBatch, jt808.MsgIDTransparentUpload:
+		jt808.MsgIDAuth, jt808.MsgIDLocationBatch:
 		resp = &jt808.PlatformGeneralRespMessage{
 			RespSeqNum: header.SeqNum,
 			RespMsgID:  header.MsgID,
@@ -303,6 +332,117 @@ func (s *Server) handleJT808(conn net.Conn, frame []byte) {
 	}
 	_ = conn.SetWriteDeadline(time.Now().Add(3 * time.Second))
 	_, _ = conn.Write(data)
+}
+
+// onTransparentUpload 识别 0x0900 透传体中的 SM4 密钥分发应答
+// （透传类型 0x01 + 结果 1B）。body 可能为密文（终端以新密钥加密应答），
+// 先按消息头加密标识解密。
+func (s *Server) onTransparentUpload(header *types.MessageHeader, body []byte) {
+	if len(body) == 0 {
+		return
+	}
+	plain, err := s.decryptBody(header, body)
+	if err != nil {
+		logger.Debug("演示平台透传体解密失败", "phone", header.Phone, "error", err)
+		return
+	}
+	if !jt808.IsSM4KeyDistTrans(plain) {
+		return
+	}
+	success, perr := jt808.ParseSM4KeyResultBody(plain)
+	if perr != nil {
+		logger.Debug("演示平台密钥分发应答解析失败", "phone", header.Phone, "error", perr)
+		return
+	}
+	if success {
+		s.keyDistOK.Add(1)
+		logger.Info("终端已应用新 SM4 密钥", "phone", header.Phone)
+	} else {
+		s.keyDistFail.Add(1)
+		logger.Warn("终端应用新 SM4 密钥失败", "phone", header.Phone)
+	}
+}
+
+// decryptBody 按消息头加密标识解密消息体（使用平台当前密钥）
+func (s *Server) decryptBody(header *types.MessageHeader, body []byte) ([]byte, error) {
+	if header.EncryptMethod != jt808.EncryptMethodSM4 {
+		return body, nil
+	}
+	keyHex := s.getSM4KeyHex()
+	if keyHex == "" {
+		return nil, fmt.Errorf("收到 SM4 加密报文(0x%04X)但演示平台未配置 SM4 密钥", header.MsgID)
+	}
+	codec := jt808.NewCodec()
+	if err := codec.SetSM4KeyHex(keyHex); err != nil {
+		return nil, err
+	}
+	return codec.DecryptIfNeeded(header, body)
+}
+
+// DistributeSM4Key 密钥分发（F3 扩展二期）：向当前所有已识别手机号的
+// JT/T 808 连接下发 0x8900 透传体（0x01 + 密钥长度 + 新密钥），下发后把
+// 平台自身密钥切换为新密钥——终端收到即应用新密钥，其后的上行（0x0001
+// 通用应答、0x0900 密钥分发应答、心跳/位置等）全部以新密钥加密，平台即可
+// 正常解密。切换前后在途的个别旧密钥报文会解密失败（Debug 日志），属预期。
+// 分发帧本身不加密（终端以旧密钥解帧头，密钥体无法再加密）。
+// 返回成功投递的连接数。
+func (s *Server) DistributeSM4Key(newKeyHex string) (int, error) {
+	if len(newKeyHex) != 32 {
+		return 0, fmt.Errorf("新 SM4 密钥须为 32 个 hex 字符（16 字节）")
+	}
+	key, err := hex.DecodeString(newKeyHex)
+	if err != nil {
+		return 0, fmt.Errorf("新 SM4 密钥 hex 解码失败: %w", err)
+	}
+	body, err := jt808.BuildSM4KeyDistBody(key)
+	if err != nil {
+		return 0, err
+	}
+
+	// 快照连接与其手机号，避免持锁做网络写
+	s.mu.Lock()
+	type target struct {
+		conn  net.Conn
+		phone string
+	}
+	targets := make([]target, 0, len(s.phones))
+	for c, p := range s.phones {
+		targets = append(targets, target{conn: c, phone: p})
+	}
+	s.mu.Unlock()
+
+	sent := 0
+	for _, t := range targets {
+		codec := jt808.NewCodec() // 分发帧不加密，无需密钥
+		hdr := &types.MessageHeader{
+			MsgID:       jt808.MsgIDDownTransparent,
+			Phone:       t.phone,
+			SeqNum:      s.nextSN(),
+			Version2019: true,
+		}
+		data, err := codec.Encode(hdr, &jt808.RawMessage{ID: jt808.MsgIDDownTransparent, Data: body})
+		if err != nil {
+			logger.Debug("密钥分发帧编码失败", "phone", t.phone, "error", err)
+			continue
+		}
+		_ = t.conn.SetWriteDeadline(time.Now().Add(3 * time.Second))
+		if _, err := t.conn.Write(data); err != nil {
+			logger.Debug("密钥分发帧发送失败", "phone", t.phone, "error", err)
+			continue
+		}
+		sent++
+	}
+
+	// 终端应用新密钥后的上行全部用新密钥加密——平台随即切换自身密钥
+	s.SetSM4KeyHex(newKeyHex)
+
+	logger.Info("SM4 密钥分发完成", "targets", len(targets), "sent", sent)
+	return sent, nil
+}
+
+// KeyDistResults 返回密钥分发应答统计（成功数，失败数）
+func (s *Server) KeyDistResults() (ok int64, fail int64) {
+	return s.keyDistOK.Load(), s.keyDistFail.Load()
 }
 
 // handleGBT32960 处理 GB/T 32960 上行帧并自动应答（平台应答 = 同命令字 + 成功标志）

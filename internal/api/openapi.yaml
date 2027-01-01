@@ -188,9 +188,30 @@ paths:
   /api/v1/mock/status:
     get:
       tags: [mock]
-      summary: 演示平台状态（运行/端口/连接数）
+      summary: 演示平台状态（运行/端口/连接数/密钥分发应答统计）
       responses:
-        '200': { description: 状态信息 }
+        '200':
+          description: 状态信息（key_dist_ok/key_dist_fail 为 SM4 密钥分发应答计数）
+  /api/v1/mock/rotate-key:
+    post:
+      tags: [mock]
+      summary: SM4 密钥分发/轮换（0x8900 透传）
+      description: |
+        向所有已连接的 JT/T 808 终端下发 0x8900 透传体（新密钥），平台随即切换自身密钥；
+        终端应用新密钥后回 0x0001 + 0x0900 应答（新密钥加密），结果计入
+        mock/status 的 key_dist_ok / key_dist_fail。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [sm4_key]
+              properties:
+                sm4_key: { type: string, example: 'aabbccddeeff001122334455667788ff' }
+      responses:
+        '200': { description: 已下发，返回覆盖的在线终端数 }
+        '400': { description: 密钥格式错误 }
   /api/v1/scenario/run:
     post:
       tags: [scenario]

@@ -128,7 +128,8 @@ v1.3.0 对深度审计报告中的 76 项问题（协议国标偏差 14、安全
 #### F3. 808 国密 SM4 加密链路（对应 P1）✅（v1.3.x 最小闭环）🟨 后续扩展
 - **重要勘误**：经核查不存在「JT/T 808.2-2019」标准；JT/T 808-2019 的加密位（bit12~10）只定义 RSA（bit10=1），其余为保留位。本实现按业界通行约定提供**私有国密扩展**：加密标识 0b011 = SM4（沿用 808-2011 时代三位约定），SM4-ECB + PKCS7，预共享密钥
 - **已完成**：pkg/codec/jt808/crypto.go（GB/T 32907-2016 标准向量测试）；DeviceConfig.encrypt_key；仿真器上行加密（encodeSecured）；演示平台识别加密并同步加密应答；e2e 双向加密闭环（TestJT808SM4ClosedLoop）；API/metrics/文档同步
-- **待做**：0x8900/0x0900 透传密钥分发流程、密钥轮换、SM3 完整性校验、SM2 证书协商、抓包比对真实国密网关
+- **二期已完成（密钥分发）**：0x8900/0x0900 透传密钥分发闭环——`pkg/codec/jt808/keydist.go`（分发/应答体构造与解析 + 单测）；演示平台 `POST /api/v1/mock/rotate-key` 向在线终端下发 0x8900 新密钥并切换平台密钥；终端收到即应用新密钥（未配置加密的设备由此启用加密）并以新密钥回 0x0001 + 0x0900 应答；mock/status 暴露 key_dist_ok/key_dist_fail 计数；e2e 轮换闭环 TestJT808SM4KeyRotation
+- **待做**：密钥轮换定时策略、SM3 完整性校验、SM2 证书协商、抓包比对真实国密网关
 - **验收**：加密链路下完成注册→鉴权→位置上报闭环 ✅（e2e 覆盖）
 
 #### F4. OpenAPI 文档（对应 E3）✅（v1.3.x：手写 openapi.yaml 随二进制 embed，/api/v1/openapi.yaml + /api/docs Swagger UI（CDN），免认证只读；前端类型自动生成待 F1 配合）🟨

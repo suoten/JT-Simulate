@@ -39,6 +39,9 @@ func newEnv(t *testing.T) *e2eEnv {
 	ts := httptest.NewServer(r)
 	t.Cleanup(func() {
 		h.Shutdown()
+		// 停设备并同步 flush 挂起的防抖保存：否则 DELETE 设备触发的防抖
+		// 写盘定时器可能在 t.TempDir 清理后触发，导致 Windows 下清理竞态
+		eng.StopAll()
 		ts.Close()
 	})
 	return &e2eEnv{api: ts}
@@ -193,6 +196,88 @@ func TestJT808SM4ClosedLoop(t *testing.T) {
 	newEnv(t).runProtocolFlow(t, "jt808", "013800002013", map[string]interface{}{
 		"encrypt_key": "0123456789abcdeffedcba9876543210",
 	})
+}
+
+// TestJT808SM4KeyRotation F3 扩展二期——密钥分发闭环：
+// 旧密钥上线 → 平台下发 0x8900 新密钥 → 终端应用并以新密钥回
+// 0x0001 + 0x0900 应答 → 平台以新密钥解密应答（key_dist_ok ≥ 1），
+// 且后续心跳/位置持续以新密钥加密上报、平台正常解密。
+func TestJT808SM4KeyRotation(t *testing.T) {
+	env := newEnv(t)
+	oldKey := "0123456789abcdeffedcba9876543210"
+	newKey := "aabbccddeeff001122334455667788ff"
+	phone := "013800002014"
+
+	// 1. 启动演示平台（预共享旧密钥）
+	out := env.call(t, "POST", "/api/v1/mock/start", map[string]interface{}{"sm4_key": oldKey})
+	if ok, _ := out["success"].(bool); !ok {
+		t.Fatalf("启动演示平台失败: %v", out)
+	}
+	st := env.call(t, "GET", "/api/v1/mock/status", nil)
+	port, _ := st["port"].(float64)
+
+	// 2. 创建并启动设备（旧密钥加密）
+	cfg := map[string]interface{}{
+		"id":                 "e2e-keyrot",
+		"protocol":           "jt808",
+		"phone":              phone,
+		"plate":              "京E12345",
+		"target_addr":        fmt.Sprintf("127.0.0.1:%d", int(port)),
+		"auth_code":          "e2e-auth-1234",
+		"location_interval":  1,
+		"heartbeat_interval": 1,
+		"encrypt_key":        oldKey,
+	}
+	out = env.call(t, "POST", "/api/v1/devices", cfg)
+	if ok, _ := out["success"].(bool); !ok {
+		t.Fatalf("创建设备失败: %v", out)
+	}
+	out = env.call(t, "POST", "/api/v1/devices/e2e-keyrot/start", nil)
+	if ok, _ := out["success"].(bool); !ok {
+		t.Fatalf("启动设备失败: %v", out)
+	}
+	waitFor(t, 15*time.Second, "设备上线", func() bool {
+		return env.deviceState(t, "e2e-keyrot") == "online"
+	})
+
+	// 3. 下发新密钥（0x8900 透传）
+	out = env.call(t, "POST", "/api/v1/mock/rotate-key", map[string]interface{}{"sm4_key": newKey})
+	if ok, _ := out["success"].(bool); !ok {
+		t.Fatalf("密钥分发失败: %v", out)
+	}
+	if sent, _ := out["sent"].(float64); sent < 1 {
+		t.Fatalf("密钥分发应覆盖在线终端: %v", out)
+	}
+
+	// 4. 终端应用新密钥后回 0x0900 应答（新密钥加密），平台以新密钥解密计数
+	waitFor(t, 10*time.Second, "密钥分发成功应答", func() bool {
+		st := env.call(t, "GET", "/api/v1/mock/status", nil)
+		ok, _ := st["key_dist_ok"].(float64)
+		return ok >= 1
+	})
+	st = env.call(t, "GET", "/api/v1/mock/status", nil)
+	if fail, _ := st["key_dist_fail"].(float64); fail != 0 {
+		t.Errorf("不应存在密钥分发失败应答: %v", st)
+	}
+
+	// 5. 轮换后报文持续交互（新密钥加密的位置上报被平台正常解密并应答）
+	msgsBefore := env.call(t, "GET", "/api/v1/stats", nil)["total_messages"]
+	if m, _ := msgsBefore.(float64); m <= 0 {
+		t.Fatalf("轮换前应已有报文交互: %v", msgsBefore)
+	}
+	time.Sleep(2 * time.Second)
+	msgsAfter := env.call(t, "GET", "/api/v1/stats", nil)["total_messages"]
+	if a, b := msgsAfter.(float64), msgsBefore.(float64); a <= b {
+		t.Errorf("轮换后报文应持续增长（新密钥链路畅通）: before=%v after=%v", b, a)
+	}
+
+	// 6. 清理
+	env.call(t, "POST", "/api/v1/devices/e2e-keyrot/stop", nil)
+	waitFor(t, 10*time.Second, "设备停止", func() bool {
+		return env.deviceState(t, "e2e-keyrot") == "offline"
+	})
+	env.call(t, "DELETE", "/api/v1/devices/e2e-keyrot", nil)
+	env.call(t, "POST", "/api/v1/mock/stop", nil)
 }
 
 // TestGBT32960ClosedLoop GB/T 32960 全链路：车辆登入→实时上报→登出
